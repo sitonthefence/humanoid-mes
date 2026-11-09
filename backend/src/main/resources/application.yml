@@ -1,0 +1,35 @@
+server:
+  port: 8080
+  error:
+    include-message: never
+spring:
+  config:
+    import: optional:file:../.env[.properties],optional:file:.env[.properties]
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
+  jackson:
+    time-zone: UTC
+    serialization:
+      write-dates-as-timestamps: false
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+mes:
+  jwt-secret: ${JWT_SECRET}
+  admin-password: ${ADMIN_INITIAL_PASSWORD}
+  demo-data: ${DEMO_DATA:false}
+  feishu:
+    base-url: ${FEISHU_BASE_URL:https://open.feishu.cn}
+    app-id: ${FEISHU_APP_ID:}
+    app-secret: ${FEISHU_APP_SECRET:}
+    app-token: ${FEISHU_BITABLE_APP_TOKEN:}
+    table-prefix: ${FEISHU_TABLE_PREFIX:mes_}
+    auto-create-tables: ${FEISHU_AUTO_CREATE_TABLES:true}
+    timeout-seconds: ${FEISHU_TIMEOUT_SECONDS:30}

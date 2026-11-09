@@ -1,0 +1,28 @@
+services:
+  api:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      FEISHU_APP_ID: ${FEISHU_APP_ID:?请在 .env 填写 FEISHU_APP_ID}
+      FEISHU_APP_SECRET: ${FEISHU_APP_SECRET:?请在 .env 填写 FEISHU_APP_SECRET}
+      FEISHU_BITABLE_APP_TOKEN: ${FEISHU_BITABLE_APP_TOKEN:?请在 .env 填写 FEISHU_BITABLE_APP_TOKEN}
+      FEISHU_BASE_URL: ${FEISHU_BASE_URL:-https://open.feishu.cn}
+      FEISHU_TABLE_PREFIX: ${FEISHU_TABLE_PREFIX:-mes_}
+      FEISHU_AUTO_CREATE_TABLES: ${FEISHU_AUTO_CREATE_TABLES:-true}
+      FEISHU_TIMEOUT_SECONDS: ${FEISHU_TIMEOUT_SECONDS:-30}
+      JWT_SECRET: ${JWT_SECRET:?Missing JWT_SECRET}
+      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:?Missing ADMIN_INITIAL_PASSWORD}
+      DEMO_DATA: ${DEMO_DATA:-false}
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=70 -Duser.timezone=UTC
+    networks: [web]
+  web:
+    build:
+      context: .
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8088}:80"
+    depends_on: [api]
+    networks: [web]
+networks:
+  web:

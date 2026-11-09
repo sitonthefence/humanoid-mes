@@ -1,0 +1,168 @@
+CREATE TABLE app_user (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ username VARCHAR(60) NOT NULL UNIQUE,
+ password_hash VARCHAR(100) NOT NULL,
+ display_name VARCHAR(80) NOT NULL,
+ role VARCHAR(20) NOT NULL,
+ enabled BOOLEAN NOT NULL DEFAULT TRUE,
+ auth_version INT NOT NULL DEFAULT 0,
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ CONSTRAINT ck_role CHECK (role IN ('ADMIN','ENGINEER','OPERATOR','QUALITY','VIEWER'))
+);
+CREATE TABLE bom_version (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ code VARCHAR(60) NOT NULL,
+ product_model VARCHAR(80) NOT NULL,
+ revision VARCHAR(40) NOT NULL,
+ status VARCHAR(20) NOT NULL DEFAULT 'DRAFT',
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE (code, revision),
+ CONSTRAINT ck_bom_state CHECK (status IN ('DRAFT','RELEASED'))
+);
+CREATE TABLE bom_slot (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ bom_id BIGINT NOT NULL,
+ position VARCHAR(80) NOT NULL,
+ material_code VARCHAR(80) NOT NULL,
+ required BOOLEAN NOT NULL DEFAULT TRUE,
+ UNIQUE (bom_id, position),
+ FOREIGN KEY (bom_id) REFERENCES bom_version(id)
+);
+CREATE TABLE test_spec (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ bom_id BIGINT NOT NULL,
+ code VARCHAR(60) NOT NULL,
+ name VARCHAR(100) NOT NULL,
+ unit VARCHAR(30) NOT NULL,
+ lower_limit DECIMAL(18,6) NOT NULL,
+ upper_limit DECIMAL(18,6) NOT NULL,
+ required BOOLEAN NOT NULL DEFAULT TRUE,
+ UNIQUE (bom_id, code),
+ FOREIGN KEY (bom_id) REFERENCES bom_version(id),
+ CONSTRAINT ck_limits CHECK (lower_limit <= upper_limit)
+);
+CREATE TABLE work_order (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ order_no VARCHAR(60) NOT NULL UNIQUE,
+ bom_id BIGINT NOT NULL,
+ quantity INT NOT NULL,
+ status VARCHAR(20) NOT NULL DEFAULT 'OPEN',
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY (bom_id) REFERENCES bom_version(id),
+ CONSTRAINT ck_quantity CHECK (quantity > 0),
+ CONSTRAINT ck_order_state CHECK (status IN ('OPEN','CLOSED'))
+);
+CREATE TABLE robot (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ sn VARCHAR(80) NOT NULL UNIQUE,
+ order_id BIGINT NOT NULL,
+ configuration_version BIGINT NOT NULL DEFAULT 0,
+ status VARCHAR(20) NOT NULL DEFAULT 'BUILDING',
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY (order_id) REFERENCES work_order(id),
+ CONSTRAINT ck_robot_state CHECK (status IN ('BUILDING','RELEASED'))
+);
+CREATE TABLE component (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ sn VARCHAR(80) NOT NULL UNIQUE,
+ material_code VARCHAR(80) NOT NULL,
+ hardware_revision VARCHAR(40) NOT NULL,
+ state VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE',
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ CONSTRAINT ck_component_state CHECK (state IN ('AVAILABLE','INSTALLED','QUARANTINE'))
+);
+CREATE TABLE assembly (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ robot_id BIGINT NOT NULL,
+ component_id BIGINT NOT NULL,
+ position VARCHAR(80) NOT NULL,
+ installed_by VARCHAR(60) NOT NULL,
+ installed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ removed_at TIMESTAMP NULL,
+ remove_reason VARCHAR(500),
+ active_component_id BIGINT GENERATED ALWAYS AS (CASE WHEN removed_at IS NULL THEN component_id ELSE NULL END),
+ active_position VARCHAR(180) GENERATED ALWAYS AS (CASE WHEN removed_at IS NULL THEN CONCAT(robot_id, ':', position) ELSE NULL END),
+ UNIQUE (active_component_id),
+ UNIQUE (active_position),
+ FOREIGN KEY (robot_id) REFERENCES robot(id),
+ FOREIGN KEY (component_id) REFERENCES component(id)
+);
+CREATE TABLE config_record (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ robot_id BIGINT NOT NULL,
+ kind VARCHAR(20) NOT NULL,
+ name VARCHAR(100) NOT NULL,
+ config_value TEXT NOT NULL,
+ configuration_version BIGINT NOT NULL,
+ actor VARCHAR(60) NOT NULL,
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY (robot_id) REFERENCES robot(id),
+ CONSTRAINT ck_config_kind CHECK (kind IN ('SOFTWARE','CALIBRATION'))
+);
+CREATE TABLE test_run (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ event_id VARCHAR(80) NOT NULL UNIQUE,
+ robot_id BIGINT NOT NULL,
+ spec_id BIGINT NOT NULL,
+ configuration_version BIGINT NOT NULL,
+ measured_value DECIMAL(18,6) NOT NULL,
+ passed BOOLEAN NOT NULL,
+ actor VARCHAR(60) NOT NULL,
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY (robot_id) REFERENCES robot(id),
+ FOREIGN KEY (spec_id) REFERENCES test_spec(id)
+);
+CREATE INDEX idx_test_robot ON test_run(robot_id, configuration_version, spec_id, id);
+CREATE TABLE defect (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ robot_id BIGINT NOT NULL,
+ description VARCHAR(1000) NOT NULL,
+ status VARCHAR(20) NOT NULL DEFAULT 'OPEN',
+ resolution VARCHAR(1000),
+ opened_by VARCHAR(60) NOT NULL,
+ closed_by VARCHAR(60),
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ closed_at TIMESTAMP NULL,
+ FOREIGN KEY (robot_id) REFERENCES robot(id),
+ CONSTRAINT ck_defect_state CHECK (status IN ('OPEN','CLOSED'))
+);
+CREATE TABLE release_record (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ robot_id BIGINT NOT NULL,
+ configuration_version BIGINT NOT NULL,
+ approved_by VARCHAR(60) NOT NULL,
+ note VARCHAR(1000) NOT NULL,
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY (robot_id) REFERENCES robot(id)
+);
+CREATE TABLE attachment (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ robot_id BIGINT NOT NULL,
+ filename VARCHAR(200) NOT NULL,
+ content_type VARCHAR(120) NOT NULL,
+ byte_size BIGINT NOT NULL,
+ sha256 CHAR(64) NOT NULL,
+ payload LONGBLOB NOT NULL,
+ uploaded_by VARCHAR(60) NOT NULL,
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY (robot_id) REFERENCES robot(id)
+);
+CREATE TABLE audit_log (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ actor VARCHAR(60) NOT NULL,
+ action VARCHAR(80) NOT NULL,
+ entity VARCHAR(100) NOT NULL,
+ details TEXT NOT NULL,
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE erp_outbox (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ event_id CHAR(36) NOT NULL UNIQUE,
+ event_type VARCHAR(80) NOT NULL,
+ payload TEXT NOT NULL,
+ state VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+ external_document_no VARCHAR(100),
+ created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ acknowledged_at TIMESTAMP NULL,
+ CONSTRAINT ck_erp_state CHECK (state IN ('PENDING','ACKNOWLEDGED'))
+);

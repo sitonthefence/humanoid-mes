@@ -1,0 +1,10 @@
+.env
+node_modules/
+target/
+dist/
+*.tsbuildinfo
+*.log
+.idea/
+.DS_Store
+backups/
+.cache/

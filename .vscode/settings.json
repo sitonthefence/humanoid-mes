@@ -1,0 +1,23 @@
+{
+    "java.compile.nullAnalysis.mode": "automatic",
+    "java.configuration.runtimes": [
+        {
+            "name": "JavaSE-21",
+            "path": "D:\\tools\\jdk21",
+            "default": true
+        }
+    ],
+    "maven.executable.path": "D:\\tools\\apache-maven-3.9.16\\bin\\mvn.cmd",
+    "maven.terminal.customEnv": [
+        {
+            "environmentVariable": "JAVA_HOME",
+            "value": "D:\\tools\\jdk21"
+        }
+    ],
+    "terminal.integrated.env.windows": {
+        "JAVA_HOME": "D:\\tools\\jdk21",
+        "MAVEN_HOME": "D:\\tools\\apache-maven-3.9.16",
+        "Path": "D:\\tools\\apache-maven-3.9.16\\bin;D:\\tools\\jdk21\\bin;${env:Path}"
+    },
+    "java.configuration.updateBuildConfiguration": "interactive"
+}
