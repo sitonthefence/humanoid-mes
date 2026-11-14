@@ -25,6 +25,8 @@ public class BitableStore {
     private final FeishuClient client;
     private final ReentrantLock lock=new ReentrantLock(true);
     private final ThreadLocal<Transaction> active=new ThreadLocal<>();
+    private final Map<String,NavigableMap<Long,Map<String,Object>>> snapshots=new HashMap<>();
+    private Map<String,Long> snapshotCommits=Map.of();
     public BitableStore(FeishuClient client) { this.client=client; }
     Transaction current() { return active.get(); }
     void begin(boolean readOnly) {
@@ -39,6 +41,10 @@ public class BitableStore {
                 String previous=sequences.put(sequence,id);
                 if(sequence<1 || (previous!=null && !previous.equals(id))) throw ApiError.conflict("飞书提交序号冲突，请确保仅运行一个 MES API 实例");
                 tx.commits.put(id,sequence); tx.sequence=Math.max(tx.sequence,sequence);
+            }
+            if(!snapshotCommits.equals(tx.commits)) {
+                snapshots.clear();
+                snapshotCommits=Map.copyOf(tx.commits);
             }
             active.set(tx);
         } catch(RuntimeException e) { lock.unlock(); throw e; }
@@ -57,6 +63,8 @@ public class BitableStore {
         }
         // Failed versions remain invisible, including after an API restart.
         client.commit(tx.id,tx.sequence+1);
+        snapshots.clear();
+        snapshotCommits=Map.of();
     }
     void end() { active.remove(); lock.unlock(); }
     public <T> T read(Supplier<T> work) {
@@ -97,6 +105,8 @@ public class BitableStore {
     private NavigableMap<Long,Map<String,Object>> load(String table) {
         definition(table); var tx=required();
         return tx.loaded.computeIfAbsent(table,key-> {
+            var snapshot=snapshots.get(table);
+            if(snapshot!=null) return copyRows(snapshot);
             NavigableMap<Long,Map<String,Object>> rows=new TreeMap<>(); Map<Long,Long> versions=new HashMap<>();
             for(var row:client.records(table)) {
                 Long sequence=tx.commits.get(row.get("_mes_tx"));
@@ -107,8 +117,14 @@ public class BitableStore {
                     rows.put(id,value); versions.put(id,sequence);
                 }
             }
+            snapshots.put(table,copyRows(rows));
             return rows;
         });
+    }
+    private static NavigableMap<Long,Map<String,Object>> copyRows(Map<Long,Map<String,Object>> rows) {
+        NavigableMap<Long,Map<String,Object>> copy=new TreeMap<>();
+        rows.forEach((id,row)->copy.put(id,new LinkedHashMap<>(row)));
+        return copy;
     }
     private void unique(String table,long id,Map<String,Object> row) {
         for(var key:definition(table).unique()) for(var existing:load(table).values()) {

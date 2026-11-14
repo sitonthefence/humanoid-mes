@@ -2,8 +2,8 @@
     "java.compile.nullAnalysis.mode": "automatic",
     "java.configuration.runtimes": [
         {
-            "name": "JavaSE-21",
-            "path": "D:\\tools\\jdk21",
+            "name": "JavaSE-25",
+            "path": "D:\\tools\\jdk25",
             "default": true
         }
     ],
@@ -11,13 +11,13 @@
     "maven.terminal.customEnv": [
         {
             "environmentVariable": "JAVA_HOME",
-            "value": "D:\\tools\\jdk21"
+            "value": "D:\\tools\\jdk25"
         }
     ],
     "terminal.integrated.env.windows": {
-        "JAVA_HOME": "D:\\tools\\jdk21",
+        "JAVA_HOME": "D:\\tools\\jdk25",
         "MAVEN_HOME": "D:\\tools\\apache-maven-3.9.16",
-        "Path": "D:\\tools\\apache-maven-3.9.16\\bin;D:\\tools\\jdk21\\bin;${env:Path}"
+        "Path": "D:\\tools\\apache-maven-3.9.16\\bin;D:\\tools\\jdk25\\bin;${env:Path}"
     },
     "java.configuration.updateBuildConfiguration": "interactive"
 }

@@ -22,11 +22,13 @@
 | FEISHU_TIMEOUT_SECONDS | `30` | 单次后端飞书请求超时，1–120 秒 |
 | JWT_SECRET | 初始化脚本随机生成 | MES JWT 签名密钥，至少32字节 |
 | ADMIN_INITIAL_PASSWORD | 初始化脚本随机生成 | 空账号表的首个管理员密码，至少12字符且最多72字节 |
-| DEMO_DATA | `false` | 首次启动时创建明确标记的演示业务数据 |
+| DEMO_DATA | `false` | 启动时幂等补齐明确标记的演示业务数据（3套产品、工单、整机、组件及1条返修履历） |
 
 配置文件中的值不需要加引号。系统环境变量优先于 `.env`。Docker Compose 将凭据注入 API 容器，本地 `mvn spring-boot:run` 读取项目根目录 `.env`。不要将飞书凭据写入前端 `VITE_*` 或提交版本控制。
 
-首次启动会创建 16 张表。默认前缀下包括 `mes_app_user`、`mes_bom_version`、`mes_bom_slot`、`mes_test_spec`、`mes_work_order`、`mes_robot`、`mes_component`、`mes_assembly`、`mes_config_record`、`mes_test_run`、`mes_defect`、`mes_release_record`、`mes_attachment`、`mes_audit_log`、`mes_erp_outbox`、`mes_commit`。表格原有的默认空数据表会保留。
+首次启动会创建 23 张表。默认前缀下包括 `mes_app_user`、`mes_bom_version`、`mes_bom_slot`、`mes_test_spec`、`mes_software_spec`、`mes_inspection_spec`、`mes_work_order`、`mes_work_order_sn`、`mes_repair_order`、`mes_robot`、`mes_component_material`、`mes_component`、`mes_assembly`、`mes_repair_part`、`mes_config_record`、`mes_test_run`、`mes_inspection_run`、`mes_defect`、`mes_release_record`、`mes_attachment`、`mes_audit_log`、`mes_erp_outbox`、`mes_commit`。表格原有的默认空数据表会保留。
+
+将 `DEMO_DATA` 设为 `true` 后，每次 API 启动都会按固定 `DEMO-` 编号补齐缺少的演示记录，已存在记录不会重复创建或覆盖。整机 `DEMO-R001` 包含一条已完成的左膝换件返修履历，可查看换出/换入批次、时间及执行人。可在已有环境中启用；演示记录会写入当前配置的飞书表格，生产表格请保持 `DEMO_DATA=false`。
 
 ## 存储与操作约定
 

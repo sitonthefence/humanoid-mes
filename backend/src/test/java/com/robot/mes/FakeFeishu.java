@@ -13,6 +13,7 @@ final class FakeFeishu implements AutoCloseable {
     private final HttpServer server;
     final Map<String,Table> tables=new LinkedHashMap<>();
     final Map<String,byte[]> files=new HashMap<>();
+    final Map<String,Integer> recordReads=new HashMap<>();
     String failBatchTable="", failReadTable="";
     boolean failCommit, expireNextToken;
     int authCalls, recordSequence;
@@ -24,7 +25,7 @@ final class FakeFeishu implements AutoCloseable {
         } catch(IOException e) { throw new UncheckedIOException(e); }
     }
     String url() { return "http://127.0.0.1:"+server.getAddress().getPort(); }
-    void reset() { tables.values().forEach(table->table.records.clear()); files.clear(); failBatchTable=""; failReadTable=""; failCommit=false; expireNextToken=false; }
+    void reset() { tables.values().forEach(table->table.records.clear()); files.clear(); recordReads.clear(); failBatchTable=""; failReadTable=""; failCommit=false; expireNextToken=false; }
     long physicalRows(String name) { return tables.values().stream().filter(t->t.name.equals("mes_"+name)).mapToLong(t->t.records.size()).sum(); }
     @Override public void close() { server.stop(0); }
     private void handle(HttpExchange exchange) throws IOException {
@@ -72,6 +73,7 @@ final class FakeFeishu implements AutoCloseable {
         }
         if(parts[1].equals("records")) {
             if(method.equals("GET")) {
+                recordReads.merge(table.name,1,Integer::sum);
                 if(table.name.equals(failReadTable)) { failReadTable=""; reply(x,200,Map.of("code",1254290,"msg","rate limited")); return; }
                 List<Map<String,Object>> records=new ArrayList<>();
                 for(var row:table.records) {

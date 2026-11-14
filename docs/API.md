@@ -18,9 +18,9 @@ Base URL：`/api`。除登录外均要求 `Authorization: Bearer <JWT>`。普通
 
 ## 主数据与工单
 
-GET `/dashboard`：返回整机、已放行、未闭环缺陷、未关闭工单、待同步事件数量及最近8条审计。
+GET `/dashboard`：返回整机、已放行、未闭环缺陷、未关闭生产工单和返修工单、待同步事件数量及最近8条审计。
 
-GET `/boms`：返回版本及嵌套的 `slots`、`tests`。
+GET `/boms`：返回版本及嵌套的 `slots`、`tests`、`softwares`、`inspections`。
 
 POST `/boms`（ADMIN/ENGINEER）：
 
@@ -34,21 +34,52 @@ POST `/boms`（ADMIN/ENGINEER）：
   ],
   "tests": [
     { "code": "IDLE-A", "name": "空载电流", "unit": "A", "lowerLimit": 0, "upperLimit": 2, "required": true }
+  ],
+  "softwares": [
+    { "position": "主控制器", "name": "运动控制软件" }
+  ],
+  "inspections": [
+    { "code": "VISUAL", "name": "外观检查", "standard": "无损伤，标识清晰" }
   ]
 }
 ```
 
-返回 `{"id":1}`。至少一个必装位置和一个必测项；同一版本的安装位置和测试编码不能重复；BOM编码+版本唯一。数值精度为18位、6位小数。
+返回 `{"id":1}`。至少一个必装位置、一个必测项和一个放行点检项；软件部位可为空。安装位置、测试编码、软件部位和点检编码不能重复；BOM编码+版本唯一。数值精度为18位、6位小数。
 
 POST `/boms/{id}/publish`，请求 `{}`：发布冻结版本。
 
-GET `/orders`：工单、BOM版本及建档/放行计数。
+PUT `/boms/{id}`（ADMIN/ENGINEER）：编辑未发布的 DRAFT，使用与创建相同的 BOM 请求体。编码和版本号不可修改；移除的装配位置/测试项会软停用并保留历史。已发布版本返回409。
 
-POST `/orders`（ADMIN/ENGINEER）：`{"orderNo":"WO-001","bomId":1,"quantity":5}`。只接受已发布BOM。
+POST `/boms/{id}/revisions`（ADMIN/ENGINEER）：`{"revision":"A.2"}`。仅接受已发布源版本，复制产品、装配位置、测试标准、软件部位和放行点检标准为新 DRAFT；新版本号在同一 BOM 编码下必须唯一。已有工单继续关联原版本。
 
-GET `/components`：组件列表。
+GET `/orders`：工单、BOM版本、建档/放行计数及 SN 规划数量。
 
-POST `/components`（ADMIN/ENGINEER/OPERATOR）：`{"sn":"J001","materialCode":"JOINT-KNEE","hardwareRevision":"A.1"}`。
+工单号由服务端分配：生产工单 `WO-00001`，返修工单 `RW-00001`，序号至少 5 位、各自递增。启动时自动补齐历史三位编号并修正返修单的旧 `WO-` 前缀，保留业务 ID 和关联；编号冲突时使用该类当前最大序号之后的号码，并记录 `ORDER_NUMBER_MIGRATION` 审计。
+
+POST `/orders`（ADMIN/ENGINEER）：只接受已发布BOM；不要提交工单号，服务端生成并在响应中返回。半自动连续 SN 示例：`{"bomId":1,"quantity":18,"snMode":"SEQUENCE","snStart":"s001"}`，会预留 `s001` 至 `s018`；起始 SN 必须以数字结尾并保留数字位数。全手动示例：`{"bomId":1,"quantity":2,"snMode":"MANUAL","serialNumbers":["S001","S002"]}`，清单数量须与计划数量相等。两种方式都会检查清单内部重复，并拒绝数据库中已存在或被其他工单预留（不区分大小写）的 SN。响应包含工单号、SN 数量和连续模式的起止号码。
+GET `/orders/{id}/serial-numbers`：查看工单预留的 SN 清单及每个号码是否已分配。
+
+POST `/orders/{id}/pause`（ADMIN/ENGINEER）：暂停 OPEN 工单；暂停工单不能新增整机，已有整机可以继续处理。
+
+POST `/orders/{id}/resume`（ADMIN/ENGINEER）：恢复 PAUSED 工单为 OPEN。已完成 CLOSED 工单不可暂停或恢复。工单取消尚未实现。
+
+GET `/repair-orders`：返回返修工单及整机、生产工单和关联缺陷摘要；对每个换件位置分别返回换下件与换入件的组件 ID、SN、批次号和物料编码，以及更换时间 `replaced_at` 和执行人 `replaced_by`。换下件在建单预留时关联，完工后履历仍保留。
+
+POST `/repair-orders`（ADMIN/ENGINEER/OPERATOR/QUALITY）：
+`{"robotId":1,"defectId":2,"description":"左膝异响","parts":[{"position":"左膝","componentId":8}]}`。不要提交工单号，服务端生成并在响应中返回。生产工单使用 `WO-` 前缀，返修工单使用 `RW-` 前缀，序号至少 5 位、不足时补零，分别独立递增；例如生产工单 `WO-00001` 和返修工单 `RW-00001` 不共享序号。`defectId` 可省略或为 `null`；如填写，缺陷必须属于所选整机、仍未关闭且没有其他未完成返修单。`parts` 可为空，最多50项；换件必须来自可用库存，位置和物料编码须匹配整机 BOM，选中后会预留库存。对已放行整机新建返修单会撤销当前放行、重开生产工单、递增返修版本并生成 HOLD 事件。
+
+POST `/repair-orders/{id}/pause`、`POST /repair-orders/{id}/resume`（ADMIN/ENGINEER/OPERATOR）：暂停或恢复返修单。
+
+POST `/repair-orders/{id}/close`（ADMIN/ENGINEER/QUALITY）：`{"resolution":"更换轴承并完成检查"}`。仅 OPEN 返修单可关闭；关联的缺陷会同步关闭。返修版本递增，未完成返修工单会阻止整机放行，关闭后仍须完成当前版本的测试和点检。
+
+GET `/defects`：返回缺陷列表及关联整机 SN，供返修单关联选择。
+
+GET `/components`：按单件返回库存，包含物料编码、批次号、核心件标记、可选 SN 和库存状态。
+
+POST `/component-receipts`（ADMIN/ENGINEER/OPERATOR）批次入库：
+`{"materialCode":"JOINT-KNEE","batchNo":"LOT-2026-001","hardwareRevision":"A.1","quantity":2,"requiresSerial":true,"serialNumbers":["J001","J002"]}`。`hardwareRevision` 为选填，只记录组件实际硬件修订号，不是整机 BOM 版本，也不参与装配限制；省略或留空均按未登记保存。同一物料编码的 `requiresSerial` 首次设定后固定；核心件必须每件录入唯一 SN。非核心件 `serialNumbers` 可省略或留空；如填写必须与数量相同。每批最多1000件，每件以独立库存记录保存批次号。
+
+POST `/components`（ADMIN/ENGINEER/OPERATOR）：单件入库兼容接口，`{"sn":"J001","materialCode":"JOINT-KNEE","hardwareRevision":"A.1","batchNo":"LOT-2026-001"}`。`hardwareRevision` 同样为选填；批量收货请使用 `/component-receipts`。
 
 POST `/components/{id}/clear`（ADMIN/QUALITY）：`{"reason":"待检组件检验合格"}`。仅待检组件可恢复可用。
 
@@ -57,16 +88,19 @@ POST `/components/{id}/clear`（ADMIN/QUALITY）：`{"reason":"待检组件检�
 | 方法及路径 | 请求体 / 返回 |
 |---|---|
 | GET `/robots` | 整机摘要列表 |
-| POST `/robots` | `{"sn":"R001","orderId":1}` → `{"id":1}` |
-| GET `/robots/{id}` | 整机、slots、specs、assemblies、configurations、tests、defects、releases、attachments、blockers |
+| POST `/robots` | `{"orderId":1}` → `{"id":1,"sn":"s001"}`；已规划 SN 的工单省略 `sn` 时按工单顺序分配下一个未使用号码，也可指定该工单清单中的号码。历史无 SN 计划工单须手动填写 `sn`；所有模式均检查重复。 |
+| GET `/robots/{id}` | 整机、slots、specs、software_specs、inspection_specs、assemblies（SN与批次号分字段）、configurations、tests、inspections、defects、repair_orders（含历史换出/换入批次号、更换时间、执行人及完工人/时间）、releases、attachments、blockers |
 | GET `/robots/{id}/report` | 下载完整履历JSON，含附件元数据，不内嵌文件字节 |
-| POST `/robots/{id}/assemblies` | `{"position":"左膝","componentSn":"J001"}` |
+| POST `/robots/{id}/assemblies` | `{"position":"左膝","componentId":8}`；兼容 `componentSn`；从可用批次库存选择组件 |
 | POST `/robots/{id}/assemblies/{assemblyId}/remove` | `{"reason":"异响，更换并送检"}` |
-| POST `/robots/{id}/configurations` | `{"kind":"SOFTWARE","name":"控制软件","value":"v0.1.0 / sha256:..."}` |
-| POST `/robots/{id}/configurations` | `{"kind":"CALIBRATION","name":"关节零位","value":"工具版本及标定参数"}` |
+| POST `/robots/{id}/configurations` | `{"kind":"SOFTWARE","softwareSpecId":1,"value":"v0.1.0 / sha256:..."}`；软件部位必须来自工艺版本预设 |
+| POST `/robots/{id}/configurations` | `{"kind":"CALIBRATION","name":"关节零位","value":"工具版本及标定参数","recalibrateOnChange":false}`；可提前标定；为 `true` 时后续装配或返修需重新标定 |
+| POST `/robots/{id}/inspections` | `{"specId":1,"passed":true,"note":"外观合格"}`；记录产品版本预设的放行点检 |
 | POST `/robots/{id}/defects` | `{"description":"左膝异响"}` |
 | POST `/robots/{id}/defects/{defectId}/close` | `{"resolution":"原因、维修/换件措施及结论"}` |
 | POST `/robots/{id}/release` | `{"note":"全部必测项目通过，批准放行"}` |
+
+新建工单时必须先规划完整 SN 清单；建立整机时只能使用所选工单预留且尚未分配的 SN。省略 `sn` 时按清单顺序分配下一个号码，也可指定该工单清单中的号码。历史上未规划 SN 的工单仍可手动填写，但不能与现有整机或其他工单预留 SN 冲突。
 
 测试上传（ADMIN/ENGINEER/OPERATOR/QUALITY）：POST `/robots/{id}/tests`
 
@@ -74,9 +108,11 @@ POST `/components/{id}/clear`（ADMIN/QUALITY）：`{"reason":"待检组件检�
 { "eventId": "testbench-01-run-20261028-0001", "specId": 1, "measuredValue": 1.2 }
 ```
 
-返回测试记录及后端计算的 `passed`。客户端必须为同一次测量保留相同eventId，以便超时重传。相同ID及内容返回原记录；相同ID不同内容返回409。同一必测项以当前配置版本最新结果参与放行；旧配置结果保留但无效。
+返回测试记录及后端计算的 `passed`。客户端必须为同一次测量保留相同eventId，以便超时重传。相同ID及内容返回原记录；相同ID不同内容返回409。同一必测项以当前装配/返修版本最新结果参与放行；旧版本结果保留但无效。所有预设软件部位必须各有版本记录。每个放行点检项均须在当前装配/返修版本下记录，且最新结果必须合格；失败后可重新点检，历史记录保留。
 
-配置value首版为受长度限制的原文，便于记录版本、参数JSON或校验值。后端不执行刷机、标定，也不验证硬件软件兼容矩阵，实际发布与设备程序应在后续集成中补充。
+软件和标定记录不改变装配/返修版本；装配/拆卸和返修会改变该版本。标定记录的 `recalibrateOnChange` 控制该条标定在后续装配/返修后是否失效。配置value首版为受长度限制的原文，便于记录版本、参数JSON或校验值。后端不执行刷机、标定，也不验证硬件软件兼容矩阵，实际发布与设备程序应在后续集成中补充。
+
+若缺陷关联了 OPEN/PAUSED 返修工单，直接关闭缺陷会返回409；应通过返修工单完成，以便同步消耗换件库存、更新装配履历并关闭缺陷。
 
 ## 附件
 

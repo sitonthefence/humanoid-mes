@@ -23,11 +23,31 @@ public class MesController {
     @GetMapping("/boms") public Object boms() { return s.boms(); }
     @PostMapping("/boms") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
     public Object bom(@Valid @RequestBody MesService.Bom b,Authentication a) { return s.createBom(b,a.getName()); }
+    @PutMapping("/boms/{id}") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
+    public Object updateBom(@PathVariable long id,@Valid @RequestBody MesService.Bom b,Authentication a) { return s.updateDraftBom(id,b,a.getName()); }
+    record CopyRevision(@NotBlank @Size(max=40) String revision) {}
+    @PostMapping("/boms/{id}/revisions") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
+    public Object copyBom(@PathVariable long id,@Valid @RequestBody CopyRevision input,Authentication a) { return s.copyBomToDraft(id,input.revision(),a.getName()); }
     @PostMapping("/boms/{id}/publish") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
     public Object publish(@PathVariable long id,Authentication a) { return s.publishBom(id,a.getName()); }
     @GetMapping("/orders") public Object orders() { return s.orders(); }
     @PostMapping("/orders") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
     public Object order(@Valid @RequestBody MesService.Order input,Authentication a) { return s.createOrder(input,a.getName()); }
+    @GetMapping("/orders/{id}/serial-numbers") public Object orderSerialNumbers(@PathVariable long id) { return s.orderSerialNumbers(id); }
+    @PostMapping("/orders/{id}/pause") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
+    public Object pauseOrder(@PathVariable long id,Authentication a) { return s.pauseOrder(id,a.getName()); }
+    @PostMapping("/orders/{id}/resume") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
+    public Object resumeOrder(@PathVariable long id,Authentication a) { return s.resumeOrder(id,a.getName()); }
+    @GetMapping("/repair-orders") public Object repairOrders() { return s.repairOrders(); }
+    @PostMapping("/repair-orders") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR','QUALITY')")
+    public Object repairOrder(@Valid @RequestBody MesService.RepairOrderInput input,Authentication a) { return s.createRepairOrder(input,a.getName()); }
+    @PostMapping("/repair-orders/{id}/pause") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
+    public Object pauseRepairOrder(@PathVariable long id,Authentication a) { return s.pauseRepairOrder(id,a.getName()); }
+    @PostMapping("/repair-orders/{id}/resume") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
+    public Object resumeRepairOrder(@PathVariable long id,Authentication a) { return s.resumeRepairOrder(id,a.getName()); }
+    @PostMapping("/repair-orders/{id}/close") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','QUALITY')")
+    public Object closeRepairOrder(@PathVariable long id,@Valid @RequestBody MesService.Resolution input,Authentication a) { return s.closeRepairOrder(id,input,a.getName()); }
+    @GetMapping("/defects") public Object defects() { return s.defects(); }
     @GetMapping("/robots") public Object robots() { return s.robots(); }
     @PostMapping("/robots") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object robot(@Valid @RequestBody MesService.Unit input,Authentication a) { return s.createRobot(input,a.getName()); }
@@ -41,6 +61,8 @@ public class MesController {
     @GetMapping("/components") public Object components() { return s.components(); }
     @PostMapping("/components") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object component(@Valid @RequestBody MesService.Component input,Authentication a) { return s.createComponent(input,a.getName()); }
+    @PostMapping("/component-receipts") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
+    public Object componentReceipt(@Valid @RequestBody MesService.ComponentReceipt input,Authentication a) { return s.receiveComponents(input,a.getName()); }
     @PostMapping("/components/{id}/clear") @PreAuthorize("hasAnyRole('ADMIN','QUALITY')")
     public Object clear(@PathVariable long id,@Valid @RequestBody MesService.Reason input,Authentication a) { return s.clearComponent(id,input,a.getName()); }
     @PostMapping("/robots/{id}/assemblies") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
@@ -49,6 +71,8 @@ public class MesController {
     public Object remove(@PathVariable long id,@PathVariable long assemblyId,@Valid @RequestBody MesService.Reason input,Authentication a) { return s.unbind(id,assemblyId,input,a.getName()); }
     @PostMapping("/robots/{id}/configurations") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
     public Object config(@PathVariable long id,@Valid @RequestBody MesService.Configuration input,Authentication a) { return s.configuration(id,input,a.getName()); }
+    @PostMapping("/robots/{id}/inspections") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR','QUALITY')")
+    public Object inspect(@PathVariable long id,@Valid @RequestBody MesService.InspectionResult input,Authentication a) { return s.inspect(id,input,a.getName()); }
     @PostMapping("/robots/{id}/tests") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR','QUALITY')")
     public Object test(@PathVariable long id,@Valid @RequestBody MesService.Measurement input,Authentication a) { return s.test(id,input,a.getName()); }
     @PostMapping("/robots/{id}/defects") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR','QUALITY')")

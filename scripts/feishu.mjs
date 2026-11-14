@@ -7,7 +7,7 @@ const local=Object.fromEntries(file.split(/\r?\n/).filter(line=>/^\s*[A-Z_]+\s*=
   const at=line.indexOf('='); return [line.slice(0,at).trim(),line.slice(at+1).trim().replace(/^(['"])(.*)\1$/,'$2')];
 }));
 export const config={...local,...process.env};
-export const tableNames=['app_user','bom_version','bom_slot','test_spec','work_order','robot','component','assembly','config_record','test_run','defect','release_record','attachment','audit_log','erp_outbox','commit'];
+export const tableNames=['app_user','bom_version','bom_slot','test_spec','software_spec','inspection_spec','work_order','work_order_sn','repair_order','robot','component_material','component','assembly','repair_part','config_record','test_run','inspection_run','defect','release_record','attachment','audit_log','erp_outbox','commit'];
 export function createFeishu(settings=config) {
   for(const name of ['FEISHU_APP_ID','FEISHU_APP_SECRET','FEISHU_BITABLE_APP_TOKEN']) if(!settings[name]?.trim()) throw new Error(`缺少 ${name}，请填写 .env，详见 docs/FEISHU.md`);
   const prefix=settings.FEISHU_TABLE_PREFIX??'mes_';
