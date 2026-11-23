@@ -61,7 +61,7 @@ class WorkflowTest {
     Fixture fixture(int quantity) throws Exception { return fixture(quantity,"Test Robot"); }
     Fixture fixture(int quantity,String productModel) throws Exception {
         long bom=postJson("/boms",Map.of("code","B"+UUID.randomUUID(),"productModel",productModel,"revision","A1",
-            "slots",List.of(Map.of("position","left-knee","materialCode","JOINT","required",true)),
+            "slots",List.of(Map.of("position","left-knee","materialName","Left knee joint","materialCode","JOINT","required",true)),
             "tests",List.of(Map.of("code","I","name","Current","unit","A","lowerLimit",0,"upperLimit",2,"required",true)),
             "softwares",List.of(Map.of("position","controller","name","Control software"),Map.of("position","sensor","name","Sensor firmware")),
             "inspections",List.of(Map.of("code","VISUAL","name","Visual inspection","standard","No visible damage"),
@@ -70,6 +70,7 @@ class WorkflowTest {
         long order=postJson("/orders",sequenceOrder(bom,quantity,"T"+UUID.randomUUID().toString().replace("-","")+"001"),200).get("id").asLong();
         long robot=postJson("/robots",Map.of("orderId",order),200).get("id").asLong();
         JsonNode detail=getJson("/robots/"+robot);
+        assertThat(detail.get("slots").get(0).get("material_name").asText()).isEqualTo("Left knee joint");
         return new Fixture(bom,detail.get("specs").get(0).get("id").asLong(),
             detail.get("software_specs").get(0).get("id").asLong(),detail.get("software_specs").get(1).get("id").asLong(),
             detail.get("inspection_specs").get(0).get("id").asLong(),detail.get("inspection_specs").get(1).get("id").asLong(),order,robot);
@@ -438,6 +439,29 @@ class WorkflowTest {
         assertThat(getJson("/erp-events").size()).isEqualTo(3);
         mvc.perform(get("/api"+base+"/report").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(header().string("Content-Type","application/json"));
     }
+    @Test void adminForceReleaseRequiresReasonAndMarksRobotAndHistory() throws Exception {
+        Fixture f=fixture(1);
+        postJson("/robots/"+f.robot+"/release",Map.of("note","blocked"),409);
+        postJson("/robots/"+f.robot+"/force-release",Map.of("reason","Temporary approval after admin review"),200);
+        JsonNode detail=getJson("/robots/"+f.robot);
+        assertThat(detail.get("status").asText()).isEqualTo("RELEASED");
+        assertThat(detail.get("force_released").asBoolean()).isTrue();
+        assertThat(detail.get("releases").get(0).get("forced").asBoolean()).isTrue();
+        assertThat(detail.get("releases").get(0).get("note").asText()).contains("Temporary approval");
+        assertThat(getJson("/erp-events").get(0).get("event_type").asText()).isEqualTo("ROBOT_FORCE_RELEASED");
+        postJson("/robots/"+f.robot+"/force-release",Map.of("reason",""),400);
+    }
+
+    @Test void legacyQualityAccountsAreMigratedToOperator() {
+        String username="quality-"+UUID.randomUUID();
+        long id=new TransactionTemplate(transactions).execute(status -> db.insert("app_user","username",username,"password_hash","test-hash","display_name","Legacy Quality","role","QUALITY"));
+        bootstrap.run();
+        Object migratedRole=new TransactionTemplate(transactions).execute(status -> db.one("app_user",id).get("role"));
+        long migrationCount=new TransactionTemplate(transactions).execute(status -> db.count("audit_log","action","QUALITY_ROLE_MIGRATION"));
+        assertThat(migratedRole).isEqualTo("OPERATOR");
+        assertThat(migrationCount).isEqualTo(1);
+    }
+
     @Test void releaseRequiresEveryConfiguredSoftwareAndPassingInspection() throws Exception {
         Fixture f=fixture(1);
         install(f);
@@ -501,10 +525,13 @@ class WorkflowTest {
     }
     @Test void permissionsAndPasswordRevocationWork() throws Exception {
         mvc.perform(get("/api/robots")).andExpect(status().isUnauthorized());
+        Fixture f=fixture(1);
+        postJson("/users",Map.of("username","legacy-quality","password","OperatorPass123!","displayName","Legacy","role","QUALITY"),400);
         postJson("/users",Map.of("username","operator","password","OperatorPass123!","displayName","Operator","role","OPERATOR"),200);
         token=loginAs("operator","OperatorPass123!");
         postJson("/users",Map.of("username","intruder","password","OperatorPass123!","displayName","X","role","ADMIN"),403);
-        postJson("/robots/1/release",Map.of("note","forbidden"),403);
+        postJson("/robots/"+f.robot+"/release",Map.of("note","blocked by checks"),409);
+        postJson("/robots/"+f.robot+"/force-release",Map.of("reason","operator must not force release"),403);
         getJson("/robots");
         postJson("/auth/password",Map.of("oldPassword","OperatorPass123!","newPassword","ChangedPass123!"),200);
         mvc.perform(get("/api/robots").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());

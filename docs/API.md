@@ -12,7 +12,7 @@ Base URL：`/api`。除登录外均要求 `Authorization: Bearer <JWT>`。普通
 | GET `/auth/me` | — | 当前用户 |
 | POST `/auth/password` | `{"oldPassword":"原密码","newPassword":"新密码至少12字符"}` | 修改后旧令牌失效 |
 | GET `/users` | — | 管理员查询，不返回密码哈希 |
-| POST `/users` | `{"username":"operator01","displayName":"操作员","password":"随机初始密码至少12字符","role":"OPERATOR"}` | 管理员创建用户；角色ADMIN/ENGINEER/OPERATOR/QUALITY/VIEWER |
+| POST `/users` | `{"username":"operator01","displayName":"操作员","password":"随机初始密码至少12字符","role":"OPERATOR"}` | 管理员创建用户；角色ADMIN/ENGINEER/OPERATOR/VIEWER |
 
 密码最多72字节。登录限制按来源地址和账号计数，10分钟最多30次连续尝试；成功后清零。反向代理后来源地址为代理地址，生产可接入统一身份及入口限流。
 
@@ -30,7 +30,7 @@ POST `/boms`（ADMIN/ENGINEER）：
   "productModel": "H01",
   "revision": "A.1",
   "slots": [
-    { "position": "左膝", "materialCode": "JOINT-KNEE", "required": true }
+    { "position": "左膝", "materialName": "左膝关节", "materialCode": "JOINT-KNEE", "required": true }
   ],
   "tests": [
     { "code": "IDLE-A", "name": "空载电流", "unit": "A", "lowerLimit": 0, "upperLimit": 2, "required": true }
@@ -65,12 +65,12 @@ POST `/orders/{id}/resume`（ADMIN/ENGINEER）：恢复 PAUSED 工单为 OPEN。
 
 GET `/repair-orders`：返回返修工单及整机、生产工单和关联缺陷摘要；对每个换件位置分别返回换下件与换入件的组件 ID、SN、批次号和物料编码，以及更换时间 `replaced_at` 和执行人 `replaced_by`。换下件在建单预留时关联，完工后履历仍保留。
 
-POST `/repair-orders`（ADMIN/ENGINEER/OPERATOR/QUALITY）：
+POST `/repair-orders`（ADMIN/ENGINEER/OPERATOR）：
 `{"robotId":1,"defectId":2,"description":"左膝异响","parts":[{"position":"左膝","componentId":8}]}`。不要提交工单号，服务端生成并在响应中返回。生产工单使用 `WO-` 前缀，返修工单使用 `RW-` 前缀，序号至少 5 位、不足时补零，分别独立递增；例如生产工单 `WO-00001` 和返修工单 `RW-00001` 不共享序号。`defectId` 可省略或为 `null`；如填写，缺陷必须属于所选整机、仍未关闭且没有其他未完成返修单。`parts` 可为空，最多50项；换件必须来自可用库存，位置和物料编码须匹配整机 BOM，选中后会预留库存。对已放行整机新建返修单会撤销当前放行、重开生产工单、递增返修版本并生成 HOLD 事件。
 
 POST `/repair-orders/{id}/pause`、`POST /repair-orders/{id}/resume`（ADMIN/ENGINEER/OPERATOR）：暂停或恢复返修单。
 
-POST `/repair-orders/{id}/close`（ADMIN/ENGINEER/QUALITY）：`{"resolution":"更换轴承并完成检查"}`。仅 OPEN 返修单可关闭；关联的缺陷会同步关闭。返修版本递增，未完成返修工单会阻止整机放行，关闭后仍须完成当前版本的测试和点检。
+POST `/repair-orders/{id}/close`（ADMIN/ENGINEER/OPERATOR）：`{"resolution":"更换轴承并完成检查"}`。仅 OPEN 返修单可关闭；关联的缺陷会同步关闭。返修版本递增，未完成返修工单会阻止整机放行，关闭后仍须完成当前版本的测试和点检。
 
 GET `/defects`：返回缺陷列表及关联整机 SN，供返修单关联选择。
 
@@ -81,7 +81,7 @@ POST `/component-receipts`（ADMIN/ENGINEER/OPERATOR）批次入库：
 
 POST `/components`（ADMIN/ENGINEER/OPERATOR）：单件入库兼容接口，`{"sn":"J001","materialCode":"JOINT-KNEE","hardwareRevision":"A.1","batchNo":"LOT-2026-001"}`。`hardwareRevision` 同样为选填；批量收货请使用 `/component-receipts`。
 
-POST `/components/{id}/clear`（ADMIN/QUALITY）：`{"reason":"待检组件检验合格"}`。仅待检组件可恢复可用。
+POST `/components/{id}/clear`（ADMIN/OPERATOR）：`{"reason":"待检组件检验合格"}`。仅待检组件可恢复可用。
 
 ## 整机与执行
 
@@ -99,10 +99,11 @@ POST `/components/{id}/clear`（ADMIN/QUALITY）：`{"reason":"待检组件检�
 | POST `/robots/{id}/defects` | `{"description":"左膝异响"}` |
 | POST `/robots/{id}/defects/{defectId}/close` | `{"resolution":"原因、维修/换件措施及结论"}` |
 | POST `/robots/{id}/release` | `{"note":"全部必测项目通过，批准放行"}` |
+| POST `/robots/{id}/force-release` | `{"reason":"Temporary approval after admin review"}`; ADMIN only; skips normal release checks, requires a reason, marks the robot and release history as forced, and emits `ROBOT_FORCE_RELEASED`. |
 
 新建工单时必须先规划完整 SN 清单；建立整机时只能使用所选工单预留且尚未分配的 SN。省略 `sn` 时按清单顺序分配下一个号码，也可指定该工单清单中的号码。历史上未规划 SN 的工单仍可手动填写，但不能与现有整机或其他工单预留 SN 冲突。
 
-测试上传（ADMIN/ENGINEER/OPERATOR/QUALITY）：POST `/robots/{id}/tests`
+测试上传（ADMIN/ENGINEER/OPERATOR）：POST `/robots/{id}/tests`
 
 ```json
 { "eventId": "testbench-01-run-20261028-0001", "specId": 1, "measuredValue": 1.2 }
@@ -123,7 +124,7 @@ POST `/components/{id}/clear`（ADMIN/QUALITY）：`{"reason":"待检组件检�
 
 ## 审计与ERP
 
-- GET `/audit?page=1`（ADMIN/ENGINEER/QUALITY）：返回 `{ "total": 100, "items": [...] }`，每页50条。
+- GET `/audit?page=1`（ADMIN/ENGINEER/OPERATOR）：返回 `{ "total": 100, "items": [...] }`，每页50条。
 - GET `/erp-events`（ADMIN/ENGINEER）：返回待同步/已回执事件。
 - POST `/erp-events/{id}/ack`（ADMIN/ENGINEER）：`{"documentNo":"ERP-GR-001"}`。人工核实ERP成功处理后登记实际单据号；同一单据重复提交幂等，不能覆盖成另一个单据。
 

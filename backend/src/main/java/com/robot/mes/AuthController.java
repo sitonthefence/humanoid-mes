@@ -70,7 +70,7 @@ public class AuthController {
     }
     record NewUser(@NotBlank @Pattern(regexp="[a-zA-Z0-9_.-]{3,60}") String username,
         @NotBlank @Size(min=12,max=72) String password, @NotBlank @Size(max=80) String displayName,
-        @Pattern(regexp="ADMIN|ENGINEER|OPERATOR|QUALITY|VIEWER") @NotNull String role) {}
+        @Pattern(regexp="ADMIN|ENGINEER|OPERATOR|VIEWER") @NotNull String role) {}
     @PostMapping("/users") @PreAuthorize("hasRole('ADMIN')") @Transactional
     public Map<String,Boolean> user(@Valid @RequestBody NewUser input, Authentication a) {
         validatePassword(input.password());

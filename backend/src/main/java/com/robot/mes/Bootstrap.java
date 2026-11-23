@@ -26,10 +26,23 @@ public class Bootstrap implements CommandLineRunner {
         if(password.length()<12 || password.getBytes(StandardCharsets.UTF_8).length>72) throw new IllegalArgumentException("ADMIN_INITIAL_PASSWORD 需要 12 字符以上且不超过72字节");
         if(db.count("app_user")==0)
             db.insert("app_user","username","admin","password_hash",passwords.encode(password),"display_name","系统管理员","role","ADMIN");
+        migrateQualityRole();
         migrateBomChildActiveFlags();
         migrateOrderNumbers("work_order",OrderNumbers.PRODUCTION_PREFIX,List.of("WO-","DEMO-WO-"));
         migrateOrderNumbers("repair_order",OrderNumbers.REPAIR_PREFIX,List.of("RW-","WO-","DEMO-RW-","DEMO-WO-"));
         if(demo) seedDemoData();
+    }
+
+    private void migrateQualityRole() {
+        if(db.count("audit_log","action","QUALITY_ROLE_MIGRATION")>0) return;
+        int migrated=0;
+        for(var user:db.rows("app_user","role","QUALITY")) {
+            long id=((Number)user.get("id")).longValue();
+            db.update("app_user",id,"role","OPERATOR");
+            migrated++;
+        }
+        if(migrated>0)
+            s.audit("system","QUALITY_ROLE_MIGRATION","app_user",Map.of("migrated",migrated,"to","OPERATOR"));
     }
 
     private void migrateOrderNumbers(String table,String prefix,List<String> oldPrefixes) {

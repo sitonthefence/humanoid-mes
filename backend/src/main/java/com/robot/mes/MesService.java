@@ -43,7 +43,10 @@ public class MesService {
         db.update("robot",id,"configuration_version",version); return version;
     }
     long bomFor(Map<String,Object> robot) { return number(db.one("work_order",number(robot,"order_id")),"bom_id"); }
-    record Slot(@NotBlank @Size(max=80) String position,@NotBlank @Size(max=80) String materialCode,boolean required) {}
+    record Slot(@NotBlank @Size(max=80) String position,@NotBlank @Size(max=80) String materialCode,boolean required,
+        @Size(max=100) String materialName) {
+        Slot(String position,String materialCode,boolean required) { this(position,materialCode,required,null); }
+    }
     record Spec(@NotBlank @Size(max=60) String code,@NotBlank @Size(max=100) String name,
         @NotBlank @Size(max=30) String unit,@NotNull @Digits(integer=12,fraction=6) BigDecimal lowerLimit,
         @NotNull @Digits(integer=12,fraction=6) BigDecimal upperLimit,boolean required) {}
@@ -55,6 +58,10 @@ public class MesService {
         @NotEmpty @Size(max=100) List<@Valid Spec> tests,
         @NotNull @Size(max=200) List<@Valid Software> softwares,
         @NotEmpty @Size(max=100) List<@Valid Inspection> inspections) {}
+    private String materialName(Slot slot) {
+        String name=optionalText(slot.materialName());
+        return name==null?slot.materialCode():name;
+    }
     private void validateBom(Bom b) {
         if(b.slots().stream().map(Slot::position).distinct().count()!=b.slots().size() ||
             b.tests().stream().map(Spec::code).distinct().count()!=b.tests().size() ||
@@ -66,12 +73,14 @@ public class MesService {
             throw ApiError.bad("至少需要一个必装位置、一个必测项和一个放行点检项");
     }
     private List<Map<String,Object>> activeBomRows(String table,long bomId) {
-        return db.rows(table,"bom_id",bomId).stream().filter(row->!Boolean.FALSE.equals(row.get("active"))).toList();
+        var rows=db.rows(table,"bom_id",bomId).stream().filter(row->!Boolean.FALSE.equals(row.get("active"))).toList();
+        if("bom_slot".equals(table)) rows.forEach(row->{ if(optionalText((String)row.get("material_name"))==null) row.put("material_name",row.get("material_code")); });
+        return rows;
     }
     @Transactional public Map<String,Object> createBom(Bom b,String actor) {
         validateBom(b);
         long id=db.insert("bom_version","code",b.code(),"product_model",b.productModel(),"revision",b.revision());
-        for(var s:b.slots()) db.insert("bom_slot","bom_id",id,"position",s.position(),"material_code",s.materialCode(),"required",s.required(),"active",true);
+        for(var s:b.slots()) db.insert("bom_slot","bom_id",id,"position",s.position(),"material_name",materialName(s),"material_code",s.materialCode(),"required",s.required(),"active",true);
         for(var s:b.tests()) db.insert("test_spec","bom_id",id,"code",s.code(),"name",s.name(),"unit",s.unit(),"lower_limit",s.lowerLimit(),"upper_limit",s.upperLimit(),"required",s.required(),"active",true);
         for(var s:b.softwares()) db.insert("software_spec","bom_id",id,"position",s.position(),"name",s.name(),"active",true);
         for(var s:b.inspections()) db.insert("inspection_spec","bom_id",id,"code",s.code(),"name",s.name(),"standard",s.standard(),"active",true);
@@ -94,8 +103,8 @@ public class MesService {
             db.update("bom_slot",number(old,"id"),"active",false);
         for(var slot:b.slots()) {
             var old=slots.stream().filter(row->Objects.equals(row.get("position"),slot.position())).findFirst();
-            if(old.isPresent()) db.update("bom_slot",number(old.get(),"id"),"material_code",slot.materialCode(),"required",slot.required(),"active",true);
-            else db.insert("bom_slot","bom_id",id,"position",slot.position(),"material_code",slot.materialCode(),"required",slot.required(),"active",true);
+            if(old.isPresent()) db.update("bom_slot",number(old.get(),"id"),"material_name",materialName(slot),"material_code",slot.materialCode(),"required",slot.required(),"active",true);
+            else db.insert("bom_slot","bom_id",id,"position",slot.position(),"material_name",materialName(slot),"material_code",slot.materialCode(),"required",slot.required(),"active",true);
         }
         var specs=db.rows("test_spec","bom_id",id);
         Set<String> codes=new HashSet<>();
@@ -138,7 +147,7 @@ public class MesService {
     @Transactional public Map<String,Object> copyBomToDraft(long id,String revision,String actor) {
         var source=db.one("bom_version",id);
         if(!"RELEASED".equals(source.get("status"))) throw ApiError.conflict("只能从已发布版本复制新草稿");
-        var slots=activeBomRows("bom_slot",id).stream().map(row->new Slot((String)row.get("position"),(String)row.get("material_code"),Boolean.TRUE.equals(row.get("required")))).toList();
+        var slots=activeBomRows("bom_slot",id).stream().map(row->new Slot((String)row.get("position"),(String)row.get("material_code"),Boolean.TRUE.equals(row.get("required")),(String)row.get("material_name"))).toList();
         var specs=activeBomRows("test_spec",id).stream().map(row->new Spec((String)row.get("code"),(String)row.get("name"),(String)row.get("unit"),
             (BigDecimal)row.get("lower_limit"),(BigDecimal)row.get("upper_limit"),Boolean.TRUE.equals(row.get("required")))).toList();
         var softwares=activeBomRows("software_spec",id).stream().map(row->new Software((String)row.get("position"),(String)row.get("name"))).toList();
@@ -578,7 +587,7 @@ public class MesService {
     @Transactional public Map<String,Object> defect(long robotId,DefectInput d,String actor) {
         var r=lockRobot(robotId);
         if("RELEASED".equals(r.get("status"))) {
-            db.update("robot",robotId,"status","BUILDING"); db.update("work_order",number(r,"order_id"),"status","OPEN"); advance(robotId);
+            db.update("robot",robotId,"status","BUILDING","force_released",false); db.update("work_order",number(r,"order_id"),"status","OPEN"); advance(robotId);
             outbox("ROBOT_HOLD",Map.of("robotSn",r.get("sn"),"reason",d.description()));
         }
         long id=db.insert("defect","robot_id",robotId,"description",d.description(),"opened_by",actor); audit(actor,"DEFECT_OPEN",robotId,d); return Map.of("id",id);
@@ -623,13 +632,25 @@ public class MesService {
         return problems;
     }
     record ReleaseInput(@NotBlank @Size(max=1000) String note) {}
+    record ForceReleaseInput(@NotBlank @Size(max=1000) String reason) {}
     @Transactional public Map<String,Object> release(long robotId,ReleaseInput input,String actor) {
         var r=lockRobot(robotId); var order=db.one("work_order",number(r,"order_id"));
         if("RELEASED".equals(r.get("status"))) return Map.of("ok",true,"replayed",true);
         var problems=blockers(r); if(!problems.isEmpty()) throw ApiError.conflict(String.join("；",problems));
-        long id=db.insert("release_record","robot_id",robotId,"configuration_version",r.get("configuration_version"),"approved_by",actor,"note",input.note()); db.update("robot",robotId,"status","RELEASED");
+        long id=db.insert("release_record","robot_id",robotId,"configuration_version",r.get("configuration_version"),"approved_by",actor,"forced",false,"note",input.note()); db.update("robot",robotId,"status","RELEASED","force_released",false);
         if(db.count("robot","order_id",r.get("order_id"),"status","RELEASED")==number(order,"quantity")) db.update("work_order",number(order,"id"),"status","CLOSED");
         outbox("ROBOT_RELEASED",Map.of("robotSn",r.get("sn"),"orderNo",order.get("order_no"),"configurationVersion",r.get("configuration_version"),"releaseId",id)); audit(actor,"ROBOT_RELEASE",robotId,input); return Map.of("id",id,"ok",true);
+    }
+    @Transactional public Map<String,Object> forceRelease(long robotId,ForceReleaseInput input,String actor) {
+        var r=lockRobot(robotId); var order=db.one("work_order",number(r,"order_id"));
+        if("RELEASED".equals(r.get("status")))
+            return Map.of("ok",true,"replayed",true,"forced",Boolean.TRUE.equals(r.get("force_released")));
+        long id=db.insert("release_record","robot_id",robotId,"configuration_version",r.get("configuration_version"),"approved_by",actor,"forced",true,"note",input.reason());
+        db.update("robot",robotId,"status","RELEASED","force_released",true);
+        if(db.count("robot","order_id",r.get("order_id"),"status","RELEASED")==number(order,"quantity")) db.update("work_order",number(order,"id"),"status","CLOSED");
+        outbox("ROBOT_FORCE_RELEASED",Map.of("robotSn",r.get("sn"),"orderNo",order.get("order_no"),"configurationVersion",r.get("configuration_version"),"releaseId",id));
+        audit(actor,"ROBOT_FORCE_RELEASE",robotId,Map.of("reason",input.reason(),"releaseId",id));
+        return Map.of("id",id,"ok",true,"forced",true);
     }
     public Map<String,Object> detail(long id) {
         var r=db.one("robot",id); var order=db.one("work_order",number(r,"order_id")); var bom=db.one("bom_version",number(order,"bom_id"));

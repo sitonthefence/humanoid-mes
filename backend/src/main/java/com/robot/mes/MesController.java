@@ -39,13 +39,13 @@ public class MesController {
     @PostMapping("/orders/{id}/resume") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
     public Object resumeOrder(@PathVariable long id,Authentication a) { return s.resumeOrder(id,a.getName()); }
     @GetMapping("/repair-orders") public Object repairOrders() { return s.repairOrders(); }
-    @PostMapping("/repair-orders") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR','QUALITY')")
+    @PostMapping("/repair-orders") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object repairOrder(@Valid @RequestBody MesService.RepairOrderInput input,Authentication a) { return s.createRepairOrder(input,a.getName()); }
     @PostMapping("/repair-orders/{id}/pause") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object pauseRepairOrder(@PathVariable long id,Authentication a) { return s.pauseRepairOrder(id,a.getName()); }
     @PostMapping("/repair-orders/{id}/resume") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object resumeRepairOrder(@PathVariable long id,Authentication a) { return s.resumeRepairOrder(id,a.getName()); }
-    @PostMapping("/repair-orders/{id}/close") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','QUALITY')")
+    @PostMapping("/repair-orders/{id}/close") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object closeRepairOrder(@PathVariable long id,@Valid @RequestBody MesService.Resolution input,Authentication a) { return s.closeRepairOrder(id,input,a.getName()); }
     @GetMapping("/defects") public Object defects() { return s.defects(); }
     @GetMapping("/robots") public Object robots() { return s.robots(); }
@@ -63,7 +63,7 @@ public class MesController {
     public Object component(@Valid @RequestBody MesService.Component input,Authentication a) { return s.createComponent(input,a.getName()); }
     @PostMapping("/component-receipts") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object componentReceipt(@Valid @RequestBody MesService.ComponentReceipt input,Authentication a) { return s.receiveComponents(input,a.getName()); }
-    @PostMapping("/components/{id}/clear") @PreAuthorize("hasAnyRole('ADMIN','QUALITY')")
+    @PostMapping("/components/{id}/clear") @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Object clear(@PathVariable long id,@Valid @RequestBody MesService.Reason input,Authentication a) { return s.clearComponent(id,input,a.getName()); }
     @PostMapping("/robots/{id}/assemblies") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object bind(@PathVariable long id,@Valid @RequestBody MesService.Bind input,Authentication a) { return s.bind(id,input,a.getName()); }
@@ -71,17 +71,19 @@ public class MesController {
     public Object remove(@PathVariable long id,@PathVariable long assemblyId,@Valid @RequestBody MesService.Reason input,Authentication a) { return s.unbind(id,assemblyId,input,a.getName()); }
     @PostMapping("/robots/{id}/configurations") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
     public Object config(@PathVariable long id,@Valid @RequestBody MesService.Configuration input,Authentication a) { return s.configuration(id,input,a.getName()); }
-    @PostMapping("/robots/{id}/inspections") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR','QUALITY')")
+    @PostMapping("/robots/{id}/inspections") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object inspect(@PathVariable long id,@Valid @RequestBody MesService.InspectionResult input,Authentication a) { return s.inspect(id,input,a.getName()); }
-    @PostMapping("/robots/{id}/tests") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR','QUALITY')")
+    @PostMapping("/robots/{id}/tests") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object test(@PathVariable long id,@Valid @RequestBody MesService.Measurement input,Authentication a) { return s.test(id,input,a.getName()); }
-    @PostMapping("/robots/{id}/defects") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR','QUALITY')")
+    @PostMapping("/robots/{id}/defects") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object defect(@PathVariable long id,@Valid @RequestBody MesService.DefectInput input,Authentication a) { return s.defect(id,input,a.getName()); }
-    @PostMapping("/robots/{id}/defects/{defectId}/close") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','QUALITY')")
+    @PostMapping("/robots/{id}/defects/{defectId}/close") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object close(@PathVariable long id,@PathVariable long defectId,@Valid @RequestBody MesService.Resolution input,Authentication a) { return s.closeDefect(id,defectId,input,a.getName()); }
-    @PostMapping("/robots/{id}/release") @PreAuthorize("hasAnyRole('ADMIN','QUALITY')")
+    @PostMapping("/robots/{id}/release") @PreAuthorize("hasAnyRole('ADMIN','OPERATOR')")
     public Object release(@PathVariable long id,@Valid @RequestBody MesService.ReleaseInput input,Authentication a) { return s.release(id,input,a.getName()); }
-    @PostMapping("/robots/{id}/attachments") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR','QUALITY')") @Transactional
+    @PostMapping("/robots/{id}/force-release") @PreAuthorize("hasRole('ADMIN')")
+    public Object forceRelease(@PathVariable long id,@Valid @RequestBody MesService.ForceReleaseInput input,Authentication a) { return s.forceRelease(id,input,a.getName()); }
+    @PostMapping("/robots/{id}/attachments") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')") @Transactional
     public Object upload(@PathVariable long id,@RequestParam("file") MultipartFile file,Authentication a) throws Exception {
         var robot=s.lockRobot(id); s.editable(robot);
         if(file.isEmpty() || file.getSize()>10*1024*1024) throw ApiError.bad("文件不能为空，且不能超过 10MB");
@@ -112,7 +114,7 @@ public class MesController {
             .header(HttpHeaders.CONTENT_DISPOSITION,ContentDisposition.attachment().filename((String)file.get("filename"),StandardCharsets.UTF_8).build().toString())
             .body(payload);
     }
-    @GetMapping("/audit") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','QUALITY')")
+    @GetMapping("/audit") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object audit(@RequestParam(defaultValue="1") int page) {
         return s.auditPage(page);
     }
