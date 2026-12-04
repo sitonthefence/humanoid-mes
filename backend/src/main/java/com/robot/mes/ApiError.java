@@ -21,6 +21,10 @@ class ErrorAdvice {
     org.springframework.http.ResponseEntity<?> business(ApiError e) {
         return org.springframework.http.ResponseEntity.status(e.status).body(Map.of("message", e.getMessage()));
     }
+    @ExceptionHandler(FeishuIntegrationException.class)
+    org.springframework.http.ResponseEntity<?> feishu(FeishuIntegrationException e) {
+        return org.springframework.http.ResponseEntity.status(e.status).body(Map.of("message", e.getMessage()));
+    }
     @ExceptionHandler(MethodArgumentNotValidException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     Map<String,String> invalid(MethodArgumentNotValidException e) {

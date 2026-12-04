@@ -19,12 +19,12 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api")
 @Transactional(readOnly=true)
 public class AuthController {
-    private final BitableStore db;
+    private final MySqlStore db;
     private final PasswordEncoder passwords;
     private final JwtEncoder encoder;
     private final Map<String, Attempt> attempts = new ConcurrentHashMap<>();
     record Attempt(long start, int count) {}
-    public AuthController(BitableStore db, PasswordEncoder passwords, JwtEncoder encoder) {
+    public AuthController(MySqlStore db, PasswordEncoder passwords, JwtEncoder encoder) {
         this.db=db; this.passwords=passwords; this.encoder=encoder;
     }
     record Login(@NotBlank @Size(max=60) String username, @NotBlank @Size(max=72) String password) {}

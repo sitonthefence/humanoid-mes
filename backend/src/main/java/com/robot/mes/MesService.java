@@ -14,9 +14,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional(readOnly=true)
 public class MesService {
-    final BitableStore db;
+    final MySqlStore db;
     final ObjectMapper json;
-    public MesService(BitableStore db,ObjectMapper json) { this.db=db; this.json=json; }
+    final FeishuMaterialService materials;
+    public MesService(MySqlStore db,ObjectMapper json,FeishuMaterialService materials) { this.db=db; this.json=json; this.materials=materials; }
     long number(Map<String,Object> row,String key) { return ((Number)row.get(key)).longValue(); }
     static List<Map<String,Object>> newest(List<Map<String,Object>> rows) {
         rows.sort(Comparator.comparingLong((Map<String,Object> row)->((Number)row.get("id")).longValue()).reversed()); return rows;
@@ -34,7 +35,10 @@ public class MesService {
     private void rejectManualOrderNo(String orderNo) {
         if(orderNo!=null && !orderNo.isBlank()) throw ApiError.bad("工单号由系统自动生成，请勿手动填写");
     }
-    Map<String,Object> lockRobot(long id) { return db.one("robot",id); }
+    Map<String,Object> lockRobot(long id) {
+        db.lock("robot",id);
+        return db.one("robot",id);
+    }
     void editable(Map<String,Object> robot) {
         if("RELEASED".equals(robot.get("status"))) throw ApiError.conflict("整机已放行；请先登记缺陷或申请重新作业");
     }
@@ -44,8 +48,9 @@ public class MesService {
     }
     long bomFor(Map<String,Object> robot) { return number(db.one("work_order",number(robot,"order_id")),"bom_id"); }
     record Slot(@NotBlank @Size(max=80) String position,@NotBlank @Size(max=80) String materialCode,boolean required,
-        @Size(max=100) String materialName) {
-        Slot(String position,String materialCode,boolean required) { this(position,materialCode,required,null); }
+        @Size(max=120) String materialName,@Size(max=1000) String materialSpec) {
+        Slot(String position,String materialCode,boolean required) { this(position,materialCode,required,null,null); }
+        Slot(String position,String materialCode,boolean required,String materialName) { this(position,materialCode,required,materialName,null); }
     }
     record Spec(@NotBlank @Size(max=60) String code,@NotBlank @Size(max=100) String name,
         @NotBlank @Size(max=30) String unit,@NotNull @Digits(integer=12,fraction=6) BigDecimal lowerLimit,
@@ -55,12 +60,21 @@ public class MesService {
         @NotBlank @Size(max=1000) String standard) {}
     record Bom(@NotBlank @Size(max=60) String code,@NotBlank @Size(max=80) String productModel,
         @NotBlank @Size(max=40) String revision,@NotEmpty @Size(max=200) List<@Valid Slot> slots,
-        @NotEmpty @Size(max=100) List<@Valid Spec> tests,
-        @NotNull @Size(max=200) List<@Valid Software> softwares,
-        @NotEmpty @Size(max=100) List<@Valid Inspection> inspections) {}
-    private String materialName(Slot slot) {
-        String name=optionalText(slot.materialName());
-        return name==null?slot.materialCode():name;
+        @NotNull @Size(max=100) List<@Valid Spec> tests,
+        @Size(max=200) List<@Valid Software> softwares,
+        @NotNull @Size(max=100) List<@Valid Inspection> inspections,boolean calibrationRequired) {
+        Bom(String code,String productModel,String revision,List<Slot> slots,List<Spec> tests,
+            List<Software> softwares,List<Inspection> inspections) {
+            this(code,productModel,revision,slots,tests,softwares,inspections,false);
+        }
+    }
+    private Bom withCatalogMaterials(Bom bom) {
+        var slots=bom.slots().stream().map(slot->{
+            var material=materials.lookup(slot.materialCode());
+            return new Slot(slot.position(),material.materialCode(),slot.required(),material.materialName(),material.specification());
+        }).toList();
+        var softwares=bom.softwares()==null?List.<Software>of():bom.softwares();
+        return new Bom(bom.code(),bom.productModel(),bom.revision(),slots,bom.tests(),softwares,bom.inspections(),bom.calibrationRequired());
     }
     private void validateBom(Bom b) {
         if(b.slots().stream().map(Slot::position).distinct().count()!=b.slots().size() ||
@@ -69,8 +83,8 @@ public class MesService {
             b.inspections().stream().map(Inspection::code).distinct().count()!=b.inspections().size())
             throw ApiError.bad("装配位置、测试编码、软件部位和点检编码不能重复");
         for(var s:b.tests()) if(s.lowerLimit().compareTo(s.upperLimit())>0) throw ApiError.bad("测试下限不能大于上限");
-        if(b.slots().stream().noneMatch(Slot::required) || b.tests().stream().noneMatch(Spec::required) || b.inspections().isEmpty())
-            throw ApiError.bad("至少需要一个必装位置、一个必测项和一个放行点检项");
+        if(b.slots().stream().noneMatch(Slot::required))
+            throw ApiError.bad("至少需要一个必装位置");
     }
     private List<Map<String,Object>> activeBomRows(String table,long bomId) {
         var rows=db.rows(table,"bom_id",bomId).stream().filter(row->!Boolean.FALSE.equals(row.get("active"))).toList();
@@ -78,15 +92,17 @@ public class MesService {
         return rows;
     }
     @Transactional public Map<String,Object> createBom(Bom b,String actor) {
+        b=withCatalogMaterials(b);
         validateBom(b);
-        long id=db.insert("bom_version","code",b.code(),"product_model",b.productModel(),"revision",b.revision());
-        for(var s:b.slots()) db.insert("bom_slot","bom_id",id,"position",s.position(),"material_name",materialName(s),"material_code",s.materialCode(),"required",s.required(),"active",true);
+        long id=db.insert("bom_version","code",b.code(),"product_model",b.productModel(),"revision",b.revision(),
+            "calibration_required",b.calibrationRequired());
+        for(var s:b.slots()) db.insert("bom_slot","bom_id",id,"position",s.position(),"material_name",s.materialName(),"material_spec",s.materialSpec(),"material_code",s.materialCode(),"required",s.required(),"active",true);
         for(var s:b.tests()) db.insert("test_spec","bom_id",id,"code",s.code(),"name",s.name(),"unit",s.unit(),"lower_limit",s.lowerLimit(),"upper_limit",s.upperLimit(),"required",s.required(),"active",true);
         for(var s:b.softwares()) db.insert("software_spec","bom_id",id,"position",s.position(),"name",s.name(),"active",true);
         for(var s:b.inspections()) db.insert("inspection_spec","bom_id",id,"code",s.code(),"name",s.name(),"standard",s.standard(),"active",true);
-        // Full definitions live in the version tables; keep audit cells within Feishu's text limit.
+        // Full definitions live in the version tables; keep audit details compact.
         audit(actor,"BOM_CREATE",id,Map.of("code",b.code(),"revision",b.revision(),"slots",b.slots().size(),"tests",b.tests().size(),
-            "softwares",b.softwares().size(),"inspections",b.inspections().size()));
+            "softwares",b.softwares().size(),"inspections",b.inspections().size(),"calibrationRequired",b.calibrationRequired()));
         return Map.of("id",id);
     }
     @Transactional public Map<String,Object> updateDraftBom(long id,Bom b,String actor) {
@@ -94,8 +110,9 @@ public class MesService {
         if(!"DRAFT".equals(current.get("status"))) throw ApiError.conflict("已发布工艺版本不可修改，请复制为新版本");
         if(!Objects.equals(current.get("code"),b.code()) || !Objects.equals(current.get("revision"),b.revision()))
             throw ApiError.bad("草稿编码和版本号不可修改");
+        b=withCatalogMaterials(b);
         validateBom(b);
-        db.update("bom_version",id,"product_model",b.productModel());
+        db.update("bom_version",id,"product_model",b.productModel(),"calibration_required",b.calibrationRequired());
         var slots=db.rows("bom_slot","bom_id",id);
         Set<String> positions=new HashSet<>();
         for(var slot:b.slots()) positions.add(slot.position());
@@ -103,8 +120,8 @@ public class MesService {
             db.update("bom_slot",number(old,"id"),"active",false);
         for(var slot:b.slots()) {
             var old=slots.stream().filter(row->Objects.equals(row.get("position"),slot.position())).findFirst();
-            if(old.isPresent()) db.update("bom_slot",number(old.get(),"id"),"material_name",materialName(slot),"material_code",slot.materialCode(),"required",slot.required(),"active",true);
-            else db.insert("bom_slot","bom_id",id,"position",slot.position(),"material_name",materialName(slot),"material_code",slot.materialCode(),"required",slot.required(),"active",true);
+            if(old.isPresent()) db.update("bom_slot",number(old.get(),"id"),"material_name",slot.materialName(),"material_spec",slot.materialSpec(),"material_code",slot.materialCode(),"required",slot.required(),"active",true);
+            else db.insert("bom_slot","bom_id",id,"position",slot.position(),"material_name",slot.materialName(),"material_spec",slot.materialSpec(),"material_code",slot.materialCode(),"required",slot.required(),"active",true);
         }
         var specs=db.rows("test_spec","bom_id",id);
         Set<String> codes=new HashSet<>();
@@ -119,7 +136,7 @@ public class MesService {
         syncBomChildren("software_spec",id,b.softwares().stream().map(s->Map.<String,Object>of("position",s.position(),"name",s.name())).toList(),"position");
         syncBomChildren("inspection_spec",id,b.inspections().stream().map(s->Map.<String,Object>of("code",s.code(),"name",s.name(),"standard",s.standard())).toList(),"code");
         audit(actor,"BOM_DRAFT_UPDATE",id,Map.of("revision",b.revision(),"slots",b.slots().size(),"tests",b.tests().size(),
-            "softwares",b.softwares().size(),"inspections",b.inspections().size()));
+            "softwares",b.softwares().size(),"inspections",b.inspections().size(),"calibrationRequired",b.calibrationRequired()));
         return Map.of("id",id);
     }
     private void syncBomChildren(String table,long bomId,List<Map<String,Object>> definitions,String key) {
@@ -147,19 +164,19 @@ public class MesService {
     @Transactional public Map<String,Object> copyBomToDraft(long id,String revision,String actor) {
         var source=db.one("bom_version",id);
         if(!"RELEASED".equals(source.get("status"))) throw ApiError.conflict("只能从已发布版本复制新草稿");
-        var slots=activeBomRows("bom_slot",id).stream().map(row->new Slot((String)row.get("position"),(String)row.get("material_code"),Boolean.TRUE.equals(row.get("required")),(String)row.get("material_name"))).toList();
+        var slots=activeBomRows("bom_slot",id).stream().map(row->new Slot((String)row.get("position"),(String)row.get("material_code"),Boolean.TRUE.equals(row.get("required")),(String)row.get("material_name"),(String)row.get("material_spec"))).toList();
         var specs=activeBomRows("test_spec",id).stream().map(row->new Spec((String)row.get("code"),(String)row.get("name"),(String)row.get("unit"),
             (BigDecimal)row.get("lower_limit"),(BigDecimal)row.get("upper_limit"),Boolean.TRUE.equals(row.get("required")))).toList();
         var softwares=activeBomRows("software_spec",id).stream().map(row->new Software((String)row.get("position"),(String)row.get("name"))).toList();
         var inspections=activeBomRows("inspection_spec",id).stream().map(row->new Inspection((String)row.get("code"),(String)row.get("name"),(String)row.get("standard"))).toList();
-        var result=createBom(new Bom((String)source.get("code"),(String)source.get("product_model"),revision,slots,specs,softwares,inspections),actor);
+        var result=createBom(new Bom((String)source.get("code"),(String)source.get("product_model"),revision,slots,specs,softwares,inspections,
+            Boolean.TRUE.equals(source.get("calibration_required"))),actor);
         audit(actor,"BOM_COPY",result.get("id"),Map.of("sourceBomId",id,"sourceRevision",source.get("revision"),"revision",revision));
         return result;
     }
     @Transactional public Map<String,Object> publishBom(long id,String actor) {
         var bom=db.one("bom_version",id);
         if("RELEASED".equals(bom.get("status"))) return Map.of("id",id,"replayed",true);
-        if(activeBomRows("inspection_spec",id).isEmpty()) throw ApiError.conflict("产品版本至少需要配置一个放行点检项");
         db.update("bom_version",id,"status","RELEASED"); audit(actor,"BOM_RELEASE",id,Map.of("status","RELEASED")); return Map.of("id",id);
     }
     public List<Map<String,Object>> boms() {
@@ -423,7 +440,36 @@ public class MesService {
         return Map.of("ok",true);
     }
     record Unit(@Size(max=80) String sn,@Positive long orderId) {}
+    record RobotBatch(@Positive long orderId,@Min(1) @Max(10000) int quantity,
+        @Size(max=10000) List<@NotBlank @Size(max=80) String> serialNumbers) {}
+    @Transactional public Map<String,Object> createRobotBatch(RobotBatch input,String actor) {
+        List<String> requested=input.serialNumbers()==null?List.of():input.serialNumbers();
+        if(!requested.isEmpty()&&requested.size()!=input.quantity())
+            throw ApiError.bad("手动指定的 SN 数量必须与本次建档数量一致");
+
+        db.lock("work_order",input.orderId());
+        var order=db.one("work_order",input.orderId());
+        int remaining=Math.toIntExact(number(order,"quantity")-db.count("robot","order_id",input.orderId()));
+        if(input.quantity()>remaining)
+            throw ApiError.conflict("本次数量超过工单剩余可建档数量："+Math.max(remaining,0));
+
+        var planned=db.rows("work_order_sn","work_order_id",input.orderId());
+        long availablePlanned=planned.stream().filter(row->row.get("robot_id")==null).count();
+        if(requested.isEmpty()&&!planned.isEmpty()&&input.quantity()>availablePlanned)
+            throw ApiError.conflict("工单剩余可分配 SN 数量不足");
+        if(planned.isEmpty()&&requested.isEmpty())
+            throw ApiError.bad("该历史工单没有预留 SN，请手动指定本次整机 SN");
+
+        var created=new ArrayList<Map<String,Object>>(input.quantity());
+        for(int i=0;i<input.quantity();i++) {
+            String sn=requested.isEmpty()?null:requested.get(i);
+            created.add(createRobot(new Unit(sn,input.orderId()),actor));
+        }
+        return Map.of("orderNo",order.get("order_no"),"created",created.size(),"robots",created);
+    }
     @Transactional public Map<String,Object> createRobot(Unit u,String actor) {
+        // Serialize allocations for one work order so concurrent requests cannot exceed quantity.
+        db.lock("work_order",u.orderId());
         var order=db.one("work_order",u.orderId());
         if(!"OPEN".equals(order.get("status"))) throw ApiError.conflict("工单未处于进行中状态，无法新增整机");
         if(db.count("robot","order_id",u.orderId())>=number(order,"quantity")) throw ApiError.conflict("整机数量已达到工单计划数量");
@@ -607,9 +653,10 @@ public class MesService {
         for(var s:activeBomRows("software_spec",bom))
             if(db.count("config_record","robot_id",id,"kind","SOFTWARE","software_spec_id",s.get("id"))==0)
                 problems.add("尚未记录软件版本："+s.get("position")+" / "+s.get("name"));
+        boolean calibrationRequired=Boolean.TRUE.equals(db.one("bom_version",bom).get("calibration_required"));
         var calibrations=newest(db.rows("config_record","robot_id",id,"kind","CALIBRATION"));
-        if(calibrations.isEmpty()) problems.add("尚未记录标定");
-        else {
+        if(calibrationRequired&&calibrations.isEmpty()) problems.add("尚未记录标定");
+        if(!calibrations.isEmpty()) {
             var calibration=calibrations.getFirst();
             if(Boolean.TRUE.equals(calibration.get("requires_recalibration")) &&
                 number(calibration,"configuration_version")!=version)
@@ -623,7 +670,6 @@ public class MesService {
             if(runs.isEmpty() || !Boolean.TRUE.equals(runs.getFirst().get("passed"))) problems.add("必测项未通过："+s.get("name"));
         }
         var inspections=activeBomRows("inspection_spec",bom);
-        if(inspections.isEmpty()) problems.add("产品版本未配置放行点检标准");
         for(var s:inspections) {
             var runs=newest(db.rows("inspection_run","robot_id",id,"spec_id",s.get("id"),"configuration_version",version));
             if(runs.isEmpty() || !Boolean.TRUE.equals(runs.getFirst().get("passed")))
@@ -655,6 +701,7 @@ public class MesService {
     public Map<String,Object> detail(long id) {
         var r=db.one("robot",id); var order=db.one("work_order",number(r,"order_id")); var bom=db.one("bom_version",number(order,"bom_id"));
         r.put("order_no",order.get("order_no")); r.put("bom_id",bom.get("id")); r.put("product_model",bom.get("product_model")); r.put("revision",bom.get("revision"));
+        r.put("calibration_required",Boolean.TRUE.equals(bom.get("calibration_required")));
         r.put("slots",activeBomRows("bom_slot",number(bom,"id"))); r.put("specs",activeBomRows("test_spec",number(bom,"id")));
         r.put("software_specs",activeBomRows("software_spec",number(bom,"id")));
         r.put("inspection_specs",activeBomRows("inspection_spec",number(bom,"id")));

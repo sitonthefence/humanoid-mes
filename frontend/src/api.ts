@@ -18,7 +18,7 @@ export async function request<T = any>(path: string, method='GET', body?: unknow
     if(!response.ok) throw await failure(response,path);
     return await response.json();
   } catch(error) {
-    if(error instanceof Error && error.name==='AbortError') throw new Error('请求超时，请检查 MES 服务或飞书连接后重试');
+    if(error instanceof Error && error.name==='AbortError') throw new Error('请求超时，请检查 MES 服务或 MySQL 连接后重试');
     throw error;
   } finally {
     window.clearTimeout(timeout);

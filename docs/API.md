@@ -1,6 +1,6 @@
 # MES API
 
-Base URL：`/api`。除登录外均要求 `Authorization: Bearer <JWT>`。普通接口返回JSON对象或数组；业务失败返回 `{ "message": "原因" }`，HTTP状态400（参数）、401（认证）、403（权限）、404（不存在）、409（业务冲突）、413（附件过大）、429（登录频率限制）、502（飞书网络、权限或配额等上游错误）。所有时间以UTC存储。业务数据由后端读写飞书多维表格，飞书凭据不暴露给客户端。
+Base URL：`/api`。除登录外均要求 `Authorization: Bearer <JWT>`。普通接口返回 JSON 对象或数组；业务失败返回 `{ "message": "原因" }`，HTTP 状态 400（参数）、401（认证）、403（权限）、404（不存在）、409（业务冲突）、413（附件过大）、429（登录频率限制）。所有时间以 UTC 存储。业务数据和附件由后端读写 MySQL，数据库凭据不暴露给客户端。
 
 示例请求体中的 `1` 应替换为创建接口返回的真实ID。生产接入脚本应使用受限岗位账号。ADMIN具备所有权限；其它角色的范围见README。
 
@@ -29,14 +29,12 @@ POST `/boms`（ADMIN/ENGINEER）：
   "code": "H01-BOM",
   "productModel": "H01",
   "revision": "A.1",
+  "calibrationRequired": false,
   "slots": [
     { "position": "左膝", "materialName": "左膝关节", "materialCode": "JOINT-KNEE", "required": true }
   ],
   "tests": [
     { "code": "IDLE-A", "name": "空载电流", "unit": "A", "lowerLimit": 0, "upperLimit": 2, "required": true }
-  ],
-  "softwares": [
-    { "position": "主控制器", "name": "运动控制软件" }
   ],
   "inspections": [
     { "code": "VISUAL", "name": "外观检查", "standard": "无损伤，标识清晰" }
@@ -44,13 +42,13 @@ POST `/boms`（ADMIN/ENGINEER）：
 }
 ```
 
-返回 `{"id":1}`。至少一个必装位置、一个必测项和一个放行点检项；软件部位可为空。安装位置、测试编码、软件部位和点检编码不能重复；BOM编码+版本唯一。数值精度为18位、6位小数。
+返回 `{"id":1}`。至少一个必装位置；`calibrationRequired` 可省略（默认 `false`），设为 `true` 后每台整机放行前必须有标定记录。测试标准、放行点检标准均可不配置，`softwares` 软件部位可省略或传空数组。未配置软件部位时无需记录软件版本；配置后，放行前仍须逐项记录。已配置的测试标准中，标记为必测的项目仍须通过；已配置的放行点检项仍须在当前装配/返修版本下记录并合格。安装位置、测试编码、软件部位和点检编码不能重复；BOM编码+版本唯一。数值精度为18位、6位小数。
 
 POST `/boms/{id}/publish`，请求 `{}`：发布冻结版本。
 
-PUT `/boms/{id}`（ADMIN/ENGINEER）：编辑未发布的 DRAFT，使用与创建相同的 BOM 请求体。编码和版本号不可修改；移除的装配位置/测试项会软停用并保留历史。已发布版本返回409。
+PUT `/boms/{id}`（ADMIN/ENGINEER）：编辑未发布的 DRAFT，使用与创建相同的 BOM 请求体。编码和版本号不可修改；移除的装配位置、测试项和点检项会软停用并保留历史。已发布版本返回409。
 
-POST `/boms/{id}/revisions`（ADMIN/ENGINEER）：`{"revision":"A.2"}`。仅接受已发布源版本，复制产品、装配位置、测试标准、软件部位和放行点检标准为新 DRAFT；新版本号在同一 BOM 编码下必须唯一。已有工单继续关联原版本。
+POST `/boms/{id}/revisions`（ADMIN/ENGINEER）：`{"revision":"A.2"}`。仅接受已发布源版本，复制产品、装配位置、标定要求、测试标准、软件部位和放行点检标准为新 DRAFT；新版本号在同一 BOM 编码下必须唯一。已有工单继续关联原版本。
 
 GET `/orders`：工单、BOM版本、建档/放行计数及 SN 规划数量。
 
@@ -89,6 +87,7 @@ POST `/components/{id}/clear`（ADMIN/OPERATOR）：`{"reason":"待检组件检�
 |---|---|
 | GET `/robots` | 整机摘要列表 |
 | POST `/robots` | `{"orderId":1}` → `{"id":1,"sn":"s001"}`；已规划 SN 的工单省略 `sn` 时按工单顺序分配下一个未使用号码，也可指定该工单清单中的号码。历史无 SN 计划工单须手动填写 `sn`；所有模式均检查重复。 |
+| POST `/robots/batch` | `{"orderId":1,"quantity":3,"serialNumbers":[]}`；按数量批量建档。已规划 SN 的工单留空清单时按顺序分配下一个可用 SN；也可提交数量相等的指定 SN 清单。历史无 SN 计划工单必须手动提供清单。任一 SN 校验失败时整批回滚。 |
 | GET `/robots/{id}` | 整机、slots、specs、software_specs、inspection_specs、assemblies（SN与批次号分字段）、configurations、tests、inspections、defects、repair_orders（含历史换出/换入批次号、更换时间、执行人及完工人/时间）、releases、attachments、blockers |
 | GET `/robots/{id}/report` | 下载完整履历JSON，含附件元数据，不内嵌文件字节 |
 | POST `/robots/{id}/assemblies` | `{"position":"左膝","componentId":8}`；兼容 `componentSn`；从可用批次库存选择组件 |
@@ -111,7 +110,7 @@ POST `/components/{id}/clear`（ADMIN/OPERATOR）：`{"reason":"待检组件检�
 
 返回测试记录及后端计算的 `passed`。客户端必须为同一次测量保留相同eventId，以便超时重传。相同ID及内容返回原记录；相同ID不同内容返回409。同一必测项以当前装配/返修版本最新结果参与放行；旧版本结果保留但无效。所有预设软件部位必须各有版本记录。每个放行点检项均须在当前装配/返修版本下记录，且最新结果必须合格；失败后可重新点检，历史记录保留。
 
-软件和标定记录不改变装配/返修版本；装配/拆卸和返修会改变该版本。标定记录的 `recalibrateOnChange` 控制该条标定在后续装配/返修后是否失效。配置value首版为受长度限制的原文，便于记录版本、参数JSON或校验值。后端不执行刷机、标定，也不验证硬件软件兼容矩阵，实际发布与设备程序应在后续集成中补充。
+软件和标定记录不改变装配/返修版本；装配/拆卸和返修会改变该版本。产品版本未要求标定时，无标定记录不阻止放行；要求标定时须记录。已有标定记录的 `recalibrateOnChange` 为 `true` 时，后续装配/返修仍须重新标定。配置value首版为受长度限制的原文，便于记录版本、参数JSON或校验值。后端不执行刷机、标定，也不验证硬件软件兼容矩阵，实际发布与设备程序应在后续集成中补充。
 
 若缺陷关联了 OPEN/PAUSED 返修工单，直接关闭缺陷会返回409；应通过返修工单完成，以便同步消耗换件库存、更新装配履历并关闭缺陷。
 
@@ -119,7 +118,7 @@ POST `/components/{id}/clear`（ADMIN/OPERATOR）：`{"reason":"待检组件检�
 
 - POST `/robots/{id}/attachments`：`multipart/form-data`，字段 `file`。文件最大10MB且不能为空。返回附件ID和SHA-256。
 - GET `/attachments/{id}`：经认证下载二进制，`Content-Disposition: attachment`。
-- 整机详情的attachments仅包含元数据。文件均由后端代理上传/下载飞书素材，保存到多维表格附件字段；下载时校验大小和 SHA-256。
+- 整机详情的 attachments 仅包含元数据。文件由后端保存到 MySQL `LONGBLOB`；下载时校验大小和 SHA-256。
 - 已放行整机禁止继续上传；如需要追加返修材料，先按缺陷流程重开。
 
 ## 审计与ERP

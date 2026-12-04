@@ -1,157 +1,73 @@
-# 人形机器人试制 MES
+# 人形机器人 MES
 
-Vue 3 + TypeScript 前端，Java 25 / Spring Boot 后端，**使用飞书多维表格持久化全部业务数据**。无需安装 MySQL、Redis 或对象存储。前端访问本项目 `/api`，飞书应用凭据只保存在后端。
-
-覆盖：产品与 BOM、生产及返修工单、整机与组件建档、装配追溯、软件与标定、数值测试、缺陷返修、质量放行、附件、账号权限、审计及 ERP 事件人工回执。ERP 回执只保存单据号，不执行 ERP 过账；系统不执行刷机、标定算法或测试台驱动。
-
-业务范围、角色权限、流程规则及验收场景见 [需求文档](docs/REQUIREMENTS.md)。
+Vue 3 + TypeScript 前端，Java 25 / Spring Boot 后端，使用 MySQL 8 持久化业务数据和附件。前端只访问后端 `/api`，数据库账号和 JWT 密钥只配置在后端环境中。
 
 ## 快速启动
 
-环境：Docker Engine/Desktop（含 Compose v2）、Node.js 22.12+ 或 24。首次构建需要访问 Docker Hub、Maven Central、npm；后端运行需要访问飞书开放平台。
+需要 Docker Engine/Desktop（Compose v2）、Node.js 22.12+（仅本地开发需要）和 Maven 3.9+（仅本地开发需要）。
 
-1. 创建飞书企业自建应用，开通多维表格及素材上传/下载权限并发布应用。
-2. 新建一份空的飞书多维表格，在表格中将该应用添加为可编辑的文档应用。
-3. 在项目根目录执行 `node scripts/init-env.mjs`，编辑 `.env` 中的三项凭据：
+首次启动前生成本地配置：
 
-```dotenv
-FEISHU_APP_ID=cli_你的应用ID
-FEISHU_APP_SECRET=你的应用Secret
-FEISHU_BITABLE_APP_TOKEN=多维表格URL中base后面的token
+```sh
+node scripts/init-env.mjs
 ```
 
-4. 启动：
+脚本会生成 MySQL 用户密码、管理员初始密码和 JWT 密钥，全部保存在项目根目录 `.env`。请将该 MySQL 用户和密码配置到已有数据库中，或将 `.env` 中的 `MYSQL_USER`、`MYSQL_PASSWORD` 改为已有账号。也可以复制 `.env.example` 手工填写。
+
+确认 `.env` 中 `MYSQL_HOST` 指向已有的 MySQL 服务器（本机示例为 `10.128.0.238`），并确保数据库和用户已创建，然后启动 API 和前端：
 
 ```sh
 docker compose up -d --build
 docker compose logs --tail=100 api
 ```
 
-访问 **http://localhost:8088**。管理员账号 `admin`，初始密码保存在 `.env` 的 `ADMIN_INITIAL_PASSWORD`。首次启动自动创建 `mes_` 前缀的 22 张业务数据表和 1 张提交表。初始化脚本会保留现有密码，只补充缺少的飞书配置项。首次建表及每次操作的耗时取决于飞书网络和配额。
+访问 **http://localhost:8088**，管理员账号为 `admin`，初始密码在 `.env` 的 `ADMIN_INITIAL_PASSWORD` 中。Compose 不会启动或管理 MySQL；API 首次启动会在指定数据库中自动执行 `backend/src/main/resources/schema.sql`。
 
-详细权限、app_token 获取方式、字段与故障处理见 [飞书接入配置](docs/FEISHU.md)。需要演示数据时，在 `.env` 中设置 `DEMO_DATA=true` 并重启 API；默认不生成演示数据。演示数据包含 3 套已发布产品工艺、3 张生产工单、4 台整机、组件库存及一条已完成的左膝批次换件返修履历；产品、整机和组件使用 `DEMO-` 编号，工单遵循下述统一编号规则。初始化可重复运行，只补齐缺失的演示记录。管理员密码仅在账号表为空时初始化，更改 `.env` 不会重置已存在的密码。
+### 飞书物料主数据
 
-```sh
-docker compose up -d --build api
+在根目录 `.env` 配置飞书应用的 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`，并填写 `FEISHU_TABLE_ID`、`FEISHU_VIEW_ID`。截图中的链接是 `/wiki/<节点token>?table=<表ID>&view=<视图ID>` 格式时，将节点 token 填入 `FEISHU_WIKI_NODE_TOKEN`；应用会自动解析多维表格 app token。应用需要读取该知识库节点和多维表格的权限，并已被添加到相应资源。不要把应用 Secret 提交到代码仓库或发在聊天中。
+
+设置 `FEISHU_SYNC_ENABLED=true` 后，后端启动时会同步“有效物料”视图，并按 `FEISHU_SYNC_INTERVAL_MS`（默认 15 分钟）刷新 MySQL 缓存。BOM 装配位置输入物料编码后会自动填充物料名称和规格型号；无匹配编码不能保存。
+
+启用演示数据：
+
+```dotenv
+DEMO_DATA=true
 ```
 
-进入「产品与工艺」后，可用页面标题右侧的「创建产品版本」新增 BOM；管理员也可在总览页直接创建。保存后发布版本，才可在生产工单中选择。
-
-已发布 BOM 不可直接修改；在产品卡片上选择「复制为新版本」，编辑新草稿并发布后，新工单即可使用。生产工单支持暂停/恢复，暂停期间不能新增整机，但已建档整机可继续处理。
-新建生产工单时可选择半自动连续 SN（输入起始 SN 和数量）或全手动录入清单；系统校验数据库及其他工单的 SN 占用，建档时按工单分配未使用号码。
-
-生产工单号使用 `WO-00001`，返修工单号使用 `RW-00001`；两类序号独立递增，至少 5 位，不足时补零。后端启动时会将旧三位编号补齐，并修正返修单误用的 `WO-` 前缀（如 `WO-004` → `RW-00004`）；保留工单 ID、整机及换件关联，审计中记录原编号和新编号。若旧编号转换后发生冲突，会分配该类当前最大序号之后的号码。
-
-「返修工单」可单独建单并选择整机，可选关联该整机的未关闭缺陷。返修完成时记录处理结论；关联缺陷会一并关闭。未完成返修工单会阻止整机放行，关闭返修单会推进整机返修版本并要求按当前版本重新验证。
+然后重启 API。初始化是幂等的，不会覆盖已有密码或业务数据。
 
 ## 本地开发
 
-环境：Java 25、Maven 3.9+、Node.js 22.12+ 或 24。
-
-先完成上述 `.env` 配置，后端会从项目根目录或当前目录自动加载 `.env`，系统环境变量优先：
+先启动一个 MySQL 8 实例，并在 `.env` 设置 `MYSQL_URL`、`MYSQL_USER` 和 `MYSQL_PASSWORD`，再运行：
 
 ```sh
 cd backend
 mvn spring-boot:run
-```
 
-另开终端：
-
-```sh
 cd frontend
 npm ci
 npm run dev
 ```
 
-访问 Vite 输出的地址，通常为 **http://localhost:5173**。Vite 将 `/api` 代理到 `127.0.0.1:8080`。飞书 Secret 和访问令牌不应放入 `VITE_*`、前端源码或浏览器存储。
+Vite 默认在 `http://localhost:5173`，并将 `/api` 代理到 `http://127.0.0.1:8080`。
 
-## 验证与构建
+## 数据和备份
 
-```sh
-cd backend
-mvn test
-mvn package
-```
-
-集成测试启动本地飞书 HTTP 模拟服务，验证真实请求格式、分页、业务流程、权限、附件、提交失败与备份恢复；无需飞书凭据，也不会访问真实表格。
+所有业务表、审计记录、ERP outbox 和附件都在 MySQL 中。附件以 `LONGBLOB` 保存，并在下载时重新计算 SHA-256。生产环境请定期使用 `mysqldump` 备份，并在恢复前停止 API：
 
 ```sh
-cd frontend
-npm ci
-npm run build
+set -a; . ./.env; set +a
+mysqldump -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" -p --single-transaction "$MYSQL_DATABASE" > backups/mes.sql
+mysql -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" -p "$MYSQL_DATABASE" < backups/mes.sql
 ```
 
-部署后，可运行 `node scripts/smoke.mjs` 对真实服务执行完整流程。它会创建 `SMOKE-*` 业务数据并上传附件。默认使用 `.env` 中的初始管理员密码；已改密时使用 `MES_ADMIN_PASSWORD`。`MES_BASE_URL`、`MES_USERNAME` 可覆盖服务地址和账号。
+详见 [MySQL 接入说明](docs/MYSQL.md)、[API](docs/API.md) 和 [数据模型](docs/DATA-MODEL.md)。
 
-## 数据一致性与适用范围
+## 主要代码
 
-此版本适合单工厂、小规模试制，**同一多维表格与表名前缀只能运行一个 API 实例**。后端串行校验工单容量、SN 唯一、装配占用、测试 eventId、角色和放行条件。飞书没有本项目所需的跨表数据库事务，因此修改采用追加版本，全部业务、审计及 ERP 事件写入后，再写入 `mes_commit` 提交标记。MES 只读取已提交的最新版本；失败的未提交记录不会参与业务判断。提交成功但响应丢失时，先刷新页面确认结果再重试。
-
-飞书原始表中会保留同一业务 ID 的历史版本；只在 MES 中执行业务修改，勿直接修改/删除技术字段、版本行或提交表。列表和统计由后端分页读取飞书记录后计算，历史行会占用飞书记录配额，不适合高频产线数据采集或大规模并发。扩容前需要设计版本归档及索引。详见 [数据模型](docs/DATA-MODEL.md)。
-
-## 业务规则
-
-- 工单使用已发布的 BOM，整机建档不得超过计划数量。
-- 组件按批次入库；核心件按物料编码配置并逐件记录唯一 SN，非核心件可按批次数量管理且 SN 可选。组件同时只能安装到一个整机的一个位置，物料编码须匹配 BOM；拆下后进入待检，由质量人员检验放行。
-- 返修单可选择并预留批次库存；完工时记录换件批次和核心件 SN，更新整机装配履历，拆下件进入待检。
-- 产品与工艺版本可预设零个或多个软件部位；预设的软件部位须逐项记录实际版本。标定可提前记录，并可选择装配或返修后是否要求重新标定。
-- 装配、拆卸、返修会递增装配/返修版本；软件与标定记录不改变该版本。数值测试和点检结果按当前装配/返修版本校验，旧结果保留但不参与当前版本放行。
-- 放行要求：必装件齐全、必需软件部位均已记录、有有效标定、无未结缺陷或返修工单、当前版本全部必测项通过，且产品版本预设的全部点检项均已记录并合格。
-- 已放行整机登记缺陷后撤销当前放行并重新打开工单；返修后须重新完成当前版本的测试和点检，标定是否重做取决于标定记录中的选择；历史放行保留。
-- 测试 `eventId` 相同且内容相同返回原记录，内容不同返回 409。SN、物料、安装位置按大小写敏感匹配。
-- 附件通过后端上传到飞书素材，关联到附件表。单文件最大 10MB，下载需登录并校验 SHA-256。
-- 时间以 UTC ISO 8601 文本保存；测试上下限和测量值以十进制文本存储，后端用 BigDecimal 比较，避免飞书数字字段精度损失。
-
-## 能力盘点与集成边界
-
-| 能力 | 当前状态 |
-|---|---|
-| 产品/BOM、版本发布、生产工单、整机与组件建档 | 已实现；演示数据需显式开启 |
-| 装配追溯、软件/标定记录、测试结果、缺陷返修工单、质量放行 | 已实现 MES 记录与业务校验；不直接控制设备 |
-| 账号角色、附件、操作审计、ERP 事件人工回执 | 已实现 |
-| ERP 自动过账/回写 | 未实现；需提供 ERP 类型、接口文档、认证方式及单据映射 |
-| 自动刷机、标定算法、测试台数据采集 | 未实现；需提供设备协议、数据格式及安全/失败处理要求 |
-| 批次组件入库、核心件SN及返修换件追溯 | 已支持批次入库、库存预留及整机装配履历关联；采购、供应商和盘点流程未实现 |
-| BOM 草稿修改、已发布版本变更 | 草稿可编辑；已发布版本只能复制为新草稿，旧版本及已有工单保持不变 |
-| 工单暂停/恢复、取消 | 支持暂停/恢复；暂停时禁止新增整机。工单取消未实现；需要明确在制品处置规则 |
-
-上表区分了已有的 MES 流程与尚需外部系统/业务规则的能力。未提供 ERP 或设备协议、库存流程和变更审批规则前，不会用虚构接口或未经确认的规则代替真实集成。
-
-## 权限
-
-| 角色 | 权限 |
-|---|---|
-| ADMIN | 全部业务、账号创建；可强制放行，必须填写理由，整机和履历会显著标记 |
-| ENGINEER | 产品工艺、生产及返修工单、整机组件、装配、软件/标定、测试、缺陷处理、ERP 事件及审计 |
-| OPERATOR | 整机组件建档、装配拆卸、测试、附件、缺陷及返修单处理、待检组件检验、整机放行、审计 |
-| VIEWER | 工作台、BOM、工单、整机组件及附件只读 |
-
-所有角色可修改本人密码。JWT 有效期 8 小时，密码修改后旧令牌失效。飞书表格同时包含密码哈希、生产数据及审计记录，应限制该表格的共享范围。应用仍使用 MES 账号登录，未改为飞书单点登录。
-
-## 备份恢复
-
-备份前停止 API 写入。备份脚本直接读取飞书，导出所有版本、提交标记、账号哈希及附件内容，保存为 `backups/mes-*.json`：
-
-```sh
-docker compose stop api
-node scripts/backup.mjs
-docker compose start api
-```
-
-恢复前停止 API，将 `.env` 指向**新空多维表格**或未使用的 `FEISHU_TABLE_PREFIX`，再执行：
-
-```sh
-node scripts/restore.mjs backups/你的备份.json --confirm
-docker compose up -d --force-recreate api
-```
-
-恢复会重新上传附件并替换文件 token，最后导入提交标记；已有目标 MES 表时会拒绝恢复。恢复失败应换用新的空表或前缀重试。备份包含敏感生产数据和账号哈希，请保存到独立受限介质。旧 MySQL SQL 备份不适用于此脚本；旧表结构仅保留于 `docs/legacy/V1__schema.sql`，历史 MySQL 数据不会自动迁入新表。
-
-## 文件说明
-
-- `frontend/src/api.ts`：前端统一访问 MES API；`App.vue`：业务页面。
-- `backend/src/main/java/com/robot/mes/FeishuClient.java`：飞书鉴权、建表、分页及素材 API。
-- `BitableSchema.java`：字段定义；`BitableStore.java`、`BitableTransactionManager.java`：版本与提交控制。
-- `MesService.java`：业务规则；`AuthController.java`、`SecurityConfig.java`：账号和权限。
-- `compose.yaml`：API 与前端部署；`scripts/`：配置、验收、备份恢复。
-- [API](docs/API.md)、[验证说明](docs/VERIFICATION.md)。
+- `backend/src/main/java/com/robot/mes/MySqlStore.java`：参数化 JDBC 数据访问和唯一性校验。
+- `backend/src/main/java/com/robot/mes/DatabaseTransactionManager.java`：MySQL 事务管理器。
+- `backend/src/main/java/com/robot/mes/MesService.java`：MES 业务规则。
+- `backend/src/main/resources/schema.sql`：MySQL 8 初始化结构。
+- `compose.yaml`：API 和前端容器编排；MySQL 由外部服务器提供。

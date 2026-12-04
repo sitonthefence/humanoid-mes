@@ -9,6 +9,18 @@ spring:
     multipart:
       max-file-size: 10MB
       max-request-size: 11MB
+  datasource:
+    url: ${MYSQL_URL:jdbc:mysql://mysql:3306/mes?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true}
+    username: ${MYSQL_USER:mes}
+    password: ${MYSQL_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${MYSQL_POOL_SIZE:10}
+      minimum-idle: ${MYSQL_MIN_IDLE:2}
+      connection-timeout: ${MYSQL_CONNECTION_TIMEOUT_MS:30000}
+  sql:
+    init:
+      mode: always
+      continue-on-error: false
   jackson:
     time-zone: UTC
     serialization:
@@ -25,11 +37,14 @@ mes:
   jwt-secret: ${JWT_SECRET}
   admin-password: ${ADMIN_INITIAL_PASSWORD}
   demo-data: ${DEMO_DATA:false}
-  feishu:
-    base-url: ${FEISHU_BASE_URL:https://open.feishu.cn}
-    app-id: ${FEISHU_APP_ID:}
-    app-secret: ${FEISHU_APP_SECRET:}
-    app-token: ${FEISHU_BITABLE_APP_TOKEN:}
-    table-prefix: ${FEISHU_TABLE_PREFIX:mes_}
-    auto-create-tables: ${FEISHU_AUTO_CREATE_TABLES:true}
-    timeout-seconds: ${FEISHU_TIMEOUT_SECONDS:30}
+feishu:
+  base-url: ${FEISHU_BASE_URL:https://open.feishu.cn}
+  app-id: ${FEISHU_APP_ID:}
+  app-secret: ${FEISHU_APP_SECRET:}
+  bitable-app-token: ${FEISHU_BITABLE_APP_TOKEN:}
+  wiki-node-token: ${FEISHU_WIKI_NODE_TOKEN:}
+  table-id: ${FEISHU_TABLE_ID:}
+  view-id: ${FEISHU_VIEW_ID:}
+  sync:
+    enabled: ${FEISHU_SYNC_ENABLED:false}
+    interval-ms: ${FEISHU_SYNC_INTERVAL_MS:900000}

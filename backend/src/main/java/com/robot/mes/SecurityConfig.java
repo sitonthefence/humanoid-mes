@@ -34,7 +34,7 @@ public class SecurityConfig {
     @Bean JwtEncoder encoder(@Value("${mes.jwt-secret}") String secret) {
         return new NimbusJwtEncoder(new com.nimbusds.jose.jwk.source.ImmutableSecret<>(secret.getBytes(StandardCharsets.UTF_8)));
     }
-    @Bean SecurityFilterChain security(HttpSecurity http, BitableStore db,ObjectMapper json) throws Exception {
+    @Bean SecurityFilterChain security(HttpSecurity http, MySqlStore db,ObjectMapper json) throws Exception {
         return http.csrf(c -> c.disable())
             .addFilterBefore(new OncePerRequestFilter() {
                 @Override protected void doFilterInternal(jakarta.servlet.http.HttpServletRequest request,

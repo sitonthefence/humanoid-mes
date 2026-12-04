@@ -15,11 +15,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class Bootstrap implements CommandLineRunner {
     final MesService s;
-    final BitableStore db;
+    final MySqlStore db;
     final PasswordEncoder passwords;
     final String password;
     final boolean demo;
-    public Bootstrap(MesService s, BitableStore db,PasswordEncoder passwords,@Value("${mes.admin-password}") String password,@Value("${mes.demo-data}") boolean demo) {
+    public Bootstrap(MesService s, MySqlStore db,PasswordEncoder passwords,@Value("${mes.admin-password}") String password,@Value("${mes.demo-data}") boolean demo) {
         this.s=s; this.db=db; this.passwords=passwords; this.password=password; this.demo=demo;
     }
     @Override @Transactional public void run(String... args) {

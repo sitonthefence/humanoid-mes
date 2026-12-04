@@ -16,11 +16,15 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api")
 public class MesController {
     private final MesService s;
-    private final BitableStore db;
-    private final FeishuClient feishu;
-    public MesController(MesService s,BitableStore db,FeishuClient feishu) { this.s=s; this.db=db; this.feishu=feishu; }
+    private final MySqlStore db;
+    private final FeishuMaterialService materials;
+    public MesController(MesService s,MySqlStore db,FeishuMaterialService materials) { this.s=s; this.db=db; this.materials=materials; }
     @GetMapping("/dashboard") public Object dashboard() { return s.dashboard(); }
     @GetMapping("/boms") public Object boms() { return s.boms(); }
+    @GetMapping("/materials/suggestions") public Object materialSuggestions(@RequestParam(defaultValue="") String q) { return materials.suggestions(q); }
+    @GetMapping("/materials/{materialCode}") public Object material(@PathVariable String materialCode) { return materials.lookup(materialCode); }
+    @PostMapping("/materials/sync") @PreAuthorize("hasRole('ADMIN')")
+    public Object syncMaterials() { return Map.of("synced",materials.sync()); }
     @PostMapping("/boms") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
     public Object bom(@Valid @RequestBody MesService.Bom b,Authentication a) { return s.createBom(b,a.getName()); }
     @PutMapping("/boms/{id}") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER')")
@@ -51,6 +55,8 @@ public class MesController {
     @GetMapping("/robots") public Object robots() { return s.robots(); }
     @PostMapping("/robots") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
     public Object robot(@Valid @RequestBody MesService.Unit input,Authentication a) { return s.createRobot(input,a.getName()); }
+    @PostMapping("/robots/batch") @PreAuthorize("hasAnyRole('ADMIN','ENGINEER','OPERATOR')")
+    public Object robotBatch(@Valid @RequestBody MesService.RobotBatch input,Authentication a) { return s.createRobotBatch(input,a.getName()); }
     @GetMapping("/robots/{id}") public Object robotDetail(@PathVariable long id) { return s.detail(id); }
     @GetMapping("/robots/{id}/report") public ResponseEntity<byte[]> report(@PathVariable long id) {
         var robot=s.detail(id);
@@ -94,20 +100,20 @@ public class MesController {
         String sha=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
         String type=Optional.ofNullable(file.getContentType()).orElse("application/octet-stream");
         if(type.length()>120) type="application/octet-stream";
-        String fileToken=feishu.upload(filename,data);
         long attachment=db.insert("attachment","robot_id",id,"filename",filename,"content_type",type,"byte_size",(long)data.length,"sha256",sha,
-            "file_token",fileToken,"file",List.of(Map.of("file_token",fileToken)),"uploaded_by",a.getName());
+            "file",data,"uploaded_by",a.getName());
         s.audit(a.getName(),"ATTACHMENT_UPLOAD",id,Map.of("id",attachment,"filename",filename,"sha256",sha));
         return Map.of("id",attachment,"sha256",sha);
     }
     @GetMapping("/attachments/{id}") @Transactional(readOnly=true)
     public ResponseEntity<byte[]> download(@PathVariable long id) {
         var file=db.one("attachment",id);
-        byte[] payload=feishu.download((String)file.get("file_token"));
+        byte[] payload=(byte[])file.get("file");
+        if(payload==null) throw new ApiError(HttpStatus.NOT_FOUND,"附件内容不存在");
         try {
             String sha=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(payload));
             if(payload.length!=((Number)file.get("byte_size")).longValue() || !sha.equals(file.get("sha256")))
-                throw new ApiError(HttpStatus.BAD_GATEWAY,"飞书附件校验失败，请重新下载或联系管理员");
+                throw new ApiError(HttpStatus.INTERNAL_SERVER_ERROR,"附件校验失败，请联系管理员");
         } catch(java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
             .header("X-Content-Type-Options","nosniff")

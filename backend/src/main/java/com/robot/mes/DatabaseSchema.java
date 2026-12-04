@@ -3,7 +3,7 @@ package com.robot.mes;
 import java.util.*;
 
 /** Field definitions shared by provisioning and record conversion. */
-final class BitableSchema {
+final class DatabaseSchema {
     enum Kind {
         TEXT(1), INTEGER(2), DECIMAL(1), BOOLEAN(7), FILE(17);
         final int type;
@@ -13,8 +13,10 @@ final class BitableSchema {
     static final Map<String,Table> TABLES=new LinkedHashMap<>();
     static {
         table("app_user", "username password_hash display_name role enabled:b auth_version:i created_at", Map.of("enabled",true,"auth_version",0L), "username");
-        table("bom_version", "code product_model revision status created_at", Map.of("status","DRAFT"), "code,revision");
-        table("bom_slot", "bom_id:i position material_name material_code required:b active:b", Map.of("active",true), "bom_id,position");
+        table("bom_version", "code product_model revision calibration_required:b status created_at",
+            Map.of("calibration_required",false,"status","DRAFT"), "code,revision");
+        table("bom_slot", "bom_id:i position material_name material_spec material_code required:b active:b", Map.of("active",true), "bom_id,position");
+        table("material_master", "material_code material_name specification active:b synced_at", Map.of("active",true), "material_code");
         table("test_spec", "bom_id:i code name unit lower_limit:d upper_limit:d required:b active:b", Map.of("active",true), "bom_id,code");
         table("software_spec", "bom_id:i position name active:b", Map.of("active",true), "bom_id,position");
         table("inspection_spec", "bom_id:i code name standard active:b", Map.of("active",true), "bom_id,code");
@@ -37,8 +39,6 @@ final class BitableSchema {
     }
     private static void table(String name,String columns,Map<String,Object> defaults,String... unique) {
         Map<String,Kind> fields=new LinkedHashMap<>();
-        fields.put("_mes_key",Kind.TEXT);
-        fields.put("_mes_tx",Kind.TEXT);
         fields.put("id",Kind.INTEGER);
         for(String column:columns.split(" ")) {
             String[] parts=column.split(":");
@@ -49,10 +49,5 @@ final class BitableSchema {
         }
         TABLES.put(name,new Table(name,fields,defaults,Arrays.stream(unique).map(s->List.of(s.split(","))).toList()));
     }
-    static Map<String,Kind> commitFields() {
-        Map<String,Kind> fields=new LinkedHashMap<>();
-        fields.put("_mes_key",Kind.TEXT); fields.put("sequence",Kind.INTEGER); fields.put("created_at",Kind.TEXT);
-        return fields;
-    }
-    private BitableSchema() {}
+    private DatabaseSchema() {}
 }

@@ -66,4 +66,4 @@ const final=await call(root);
 assert.equal(final.releases.length,2);
 assert.equal(final.tests.length,2);
 assert.equal(final.status,'RELEASED');
-console.log(`PASS: ${final.sn} — 装配、配置、测试去重、飞书附件、批次返修履历、返修复测及放行已验证`);
+console.log(`PASS: ${final.sn} — 装配、配置、测试去重、MySQL 附件、批次返修履历、返修复测及放行已验证`);
